@@ -196,7 +196,7 @@ async function getSelectedSubscriptionPlan(connection, slug) {
 
 const paymentFrontendUrl = () => (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
 
-export async function finalizeOnlinePayment(paymentId, providerReference) {
+async function finalizeOnlinePayment(paymentId, providerReference) {
   const connection = await pool.getConnection();
   try {
     await ensureNotificationsSchema(connection);
@@ -206,7 +206,7 @@ export async function finalizeOnlinePayment(paymentId, providerReference) {
     await connection.beginTransaction();
 
     const [payments] = await connection.query(
-      `SELECT p.id, p.client_id, p.subscription_id, p.status, p.method, p.package_id, p.duration_months, p.price_cents, p.package_name_snapshot, p.link_token, s.plan_type, s.plan_id
+      `SELECT p.id, p.client_id, p.subscription_id, p.status, p.method, p.package_id, p.duration_months, p.price_cents, p.package_name_snapshot, s.plan_type, s.plan_id
        FROM payments p
        LEFT JOIN subscriptions s ON s.id = p.subscription_id
        WHERE p.id = ? FOR UPDATE`,
@@ -229,31 +229,24 @@ export async function finalizeOnlinePayment(paymentId, providerReference) {
     );
 
     if (payment.subscription_id) {
-      if (payment.link_token) {
-        // A coach-sent payment link already carries its final, coach-chosen
-        // start/end dates (shown to them before they ever paid) — just
-        // activate it as-is rather than recompute against "now".
-        await connection.query("UPDATE subscriptions SET status = 'active' WHERE id = ?", [payment.subscription_id]);
-      } else {
-        const monthsByPlanType = { monthly: 1, quarterly: 3, semi_annual: 6, annual: 12, custom: 1 };
-        const months = Number(payment.duration_months) || monthsByPlanType[payment.plan_type] || 1;
-        const [currentSubscriptions] = await connection.query(
-          `SELECT end_date FROM subscriptions
-           WHERE client_id = ? AND id <> ? AND status IN ('active', 'expiring_soon')
-             AND start_date <= CURDATE() AND end_date >= CURDATE()
-           ORDER BY end_date DESC LIMIT 1`,
-          [payment.client_id, payment.subscription_id]
-        );
-        const currentEndDate = currentSubscriptions[0]?.end_date || null;
-        await connection.query(
-          `UPDATE subscriptions
-           SET start_date = CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END,
-               end_date = DATE_ADD(CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END, INTERVAL ? MONTH),
-               status = 'active'
-           WHERE id = ?`,
-          [currentEndDate, currentEndDate, currentEndDate, currentEndDate, months, payment.subscription_id]
-        );
-      }
+      const monthsByPlanType = { monthly: 1, quarterly: 3, semi_annual: 6, annual: 12, custom: 1 };
+      const months = Number(payment.duration_months) || monthsByPlanType[payment.plan_type] || 1;
+      const [currentSubscriptions] = await connection.query(
+        `SELECT end_date FROM subscriptions
+         WHERE client_id = ? AND id <> ? AND status IN ('active', 'expiring_soon')
+           AND start_date <= CURDATE() AND end_date >= CURDATE()
+         ORDER BY end_date DESC LIMIT 1`,
+        [payment.client_id, payment.subscription_id]
+      );
+      const currentEndDate = currentSubscriptions[0]?.end_date || null;
+      await connection.query(
+        `UPDATE subscriptions
+         SET start_date = CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END,
+             end_date = DATE_ADD(CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END, INTERVAL ? MONTH),
+             status = 'active'
+         WHERE id = ?`,
+        [currentEndDate, currentEndDate, currentEndDate, currentEndDate, months, payment.subscription_id]
+      );
     }
 
     await connection.query(
@@ -4212,16 +4205,12 @@ router.post('/:id/payments', authorizeRole(['coach', 'admin']), [
   }
 });
 
-// --- Νέα πληρωμή (package-based): createManualPayment + createPaymentLink ---------------------------------
+// --- Νέα πληρωμή (package-based): createManualPayment ---------------------------------
 
 async function ensurePaymentActionColumns(connection) {
   for (const statement of [
     'ALTER TABLE payments ADD COLUMN idempotency_key VARCHAR(64) NULL',
     'ALTER TABLE payments ADD UNIQUE KEY idx_payments_idempotency (idempotency_key)',
-    'ALTER TABLE payments ADD COLUMN link_token VARCHAR(40) NULL',
-    'ALTER TABLE payments ADD UNIQUE KEY idx_payments_link_token (link_token)',
-    'ALTER TABLE payments ADD COLUMN link_expires_at DATETIME NULL',
-    'ALTER TABLE payments ADD COLUMN channels_json JSON NULL',
   ]) {
     try {
       await connection.query(statement);
@@ -4412,134 +4401,6 @@ router.post('/:id/payments/manual', authorizeRoleOrPermission(['coach', 'admin']
   }
 });
 
-// POST /clients/:id/payments/link — coach/admin sends a Stripe/PayPal payment
-// link. The payment and its subscription stay pending until the public link
-// page and its webhook confirm payment (wired in a later step); the period is
-// computed and fixed now so the summary is accurate immediately.
-router.post('/:id/payments/link', authorizeRoleOrPermission(['coach', 'admin'], 'approve_payments'), [
-  ...paymentActionValidators,
-  body('channels').optional({ nullable: true }).isArray().withMessage('Channels must be a list'),
-  body('channels.*').optional().isIn(['email', 'notification']),
-], async (req, res) => {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
-
-  const connection = await pool.getConnection();
-  try {
-    const clientId = Number(req.params.id);
-    const { packageId, startMode, customAmount, reason, idempotencyKey } = req.body;
-    const durationMonths = Number(req.body.months);
-    const channels = Array.isArray(req.body.channels) && req.body.channels.length ? req.body.channels : ['email', 'notification'];
-    const hasCustomAmount = customAmount != null && customAmount !== '';
-
-    const [clientRows] = await connection.query(
-      'SELECT id, full_name, email FROM users WHERE id = ? AND role = "client" LIMIT 1',
-      [clientId]
-    );
-    if (!clientRows.length) {
-      connection.release();
-      return res.status(404).json({ message: 'Client not found' });
-    }
-
-    await ensurePackagesSchema(connection);
-    await ensurePaymentActionColumns(connection);
-
-    const [[existing]] = await connection.query(
-      'SELECT id, subscription_id, link_token FROM payments WHERE client_id = ? AND idempotency_key = ? LIMIT 1',
-      [clientId, idempotencyKey]
-    );
-    if (existing) {
-      connection.release();
-      return res.status(200).json({
-        message: 'Το link είχε ήδη δημιουργηθεί.', id: existing.id, subscriptionId: existing.subscription_id,
-        linkToken: existing.link_token, linkUrl: `${paymentFrontendUrl()}/pay/${existing.link_token}`, idempotent: true,
-      });
-    }
-
-    const quote = await getPackageQuote(connection, Number(packageId), durationMonths);
-    if (!quote) {
-      connection.release();
-      return res.status(400).json({ message: 'Μη έγκυρο πακέτο ή διάρκεια.' });
-    }
-
-    const amount = hasCustomAmount ? Number(customAmount) : quote.price;
-    const priceCents = hasCustomAmount ? Math.round(Number(customAmount) * 100) : quote.priceCents;
-    const planName = `${quote.package.name} · ${durationMonths === 1 ? '1 μήνας' : `${durationMonths} μήνες`}`;
-    const features = [...quote.commonFeatures, ...quote.features];
-    const coachId = req.user.id;
-    const linkToken = crypto.randomBytes(16).toString('hex');
-
-    await connection.beginTransaction();
-
-    const { startDate } = await resolvePaymentStartDate(connection, clientId, startMode);
-    const [[period]] = await connection.query(
-      "SELECT DATE_FORMAT(DATE_ADD(?, INTERVAL ? MONTH), '%Y-%m-%d') AS end_date",
-      [startDate, durationMonths]
-    );
-    const endDate = period.end_date;
-
-    const [subscriptionResult] = await connection.query(
-      `INSERT INTO subscriptions
-         (client_id, coach_id, plan_id, plan_name, plan_type, price, currency, start_date, end_date, status,
-          package_id, duration_months, price_cents, package_name_snapshot, features_snapshot)
-       VALUES (?, ?, NULL, ?, ?, ?, 'EUR', ?, ?, 'pending_payment', ?, ?, ?, ?, ?)`,
-      [clientId, coachId, planName, planTypeForMonths(durationMonths), amount, startDate, endDate,
-        quote.package.id, durationMonths, priceCents, quote.package.name, JSON.stringify(features)]
-    );
-
-    const noteLines = ['Link πληρωμής εστάλη από coach/admin.'];
-    if (hasCustomAmount) noteLines.push(`Άλλο ποσό: ${reason}`);
-
-    const [paymentResult] = await connection.query(
-      `INSERT INTO payments
-         (client_id, coach_id, subscription_id, amount, currency, method, status, notes,
-          package_id, duration_months, price_cents, package_name_snapshot, features_snapshot,
-          idempotency_key, link_token, link_expires_at, channels_json)
-       VALUES (?, ?, ?, ?, 'EUR', 'other', 'pending', ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 7 DAY), ?)`,
-      [clientId, coachId, subscriptionResult.insertId, amount, noteLines.join('\n'),
-        quote.package.id, durationMonths, priceCents, quote.package.name, JSON.stringify(features),
-        idempotencyKey, linkToken, JSON.stringify(channels)]
-    );
-
-    await logClientActivity(connection, {
-      clientId,
-      action: `Στάλθηκε link πληρωμής €${amount.toFixed(2)} - ${planName}`,
-      performedBy: req.user.id,
-      details: { paymentId: paymentResult.insertId, subscriptionId: subscriptionResult.insertId, packageId: quote.package.id, durationMonths, startDate, endDate, linkToken },
-    });
-
-    await connection.commit();
-
-    const linkUrl = `${paymentFrontendUrl()}/pay/${linkToken}`;
-    if (channels.length) {
-      await notifyUser(connection, clientId, {
-        clientId,
-        paymentId: paymentResult.insertId,
-        type: 'payment_link_sent',
-        title: 'Νέο link πληρωμής',
-        body: `${planName} · ${amount.toFixed(2)} €. Ολοκλήρωσε την πληρωμή μέσα σε 7 ημέρες: ${linkUrl}`,
-        linkUrl: '/client-billing',
-      });
-    }
-    connection.release();
-
-    res.status(201).json({
-      message: 'Το link πληρωμής δημιουργήθηκε',
-      id: paymentResult.insertId,
-      subscriptionId: subscriptionResult.insertId,
-      linkToken,
-      linkUrl,
-      startDate,
-      endDate,
-      status: 'pending',
-    });
-  } catch (error) {
-    await connection.rollback();
-    connection.release();
-    console.error(error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
 
 // Payments are accounting history. They are never deleted; use approve/reject for pending payments.
 router.delete('/:id/payments/:paymentId', authorizeRole(['coach', 'admin']), async (_req, res) => {

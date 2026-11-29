@@ -9,11 +9,8 @@ import {
   Banknote,
   Calendar as CalendarIcon,
   Check,
-  Copy,
-  CreditCard,
   Landmark,
   Loader2,
-  Mail,
   Paperclip,
   Plus,
   X,
@@ -24,7 +21,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
@@ -142,16 +138,12 @@ export function NewPaymentSheet({
   const [customAmount, setCustomAmount] = useState("");
   const [customReason, setCustomReason] = useState("");
   const [startMode, setStartMode] = useState<"after_current" | "from_today">("after_current");
-  const [payMode, setPayMode] = useState<"paid" | "link">("paid");
   const [method, setMethod] = useState<"cash" | "bank">("cash");
   const [paidAt, setPaidAt] = useState(todayIso());
   const [note, setNote] = useState("");
   const [proofFile, setProofFile] = useState<File | null>(null);
-  const [channels, setChannels] = useState({ email: true, notification: true });
   const [idempotencyKey, setIdempotencyKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [createdLink, setCreatedLink] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
 
   // Reset to a clean, freshly-defaulted form every time the sheet is opened.
   useEffect(() => {
@@ -162,15 +154,11 @@ export function NewPaymentSheet({
     setCustomAmount("");
     setCustomReason("");
     setStartMode(hasActiveSubscription ? "after_current" : "from_today");
-    setPayMode("paid");
     setMethod("cash");
     setPaidAt(todayIso());
     setNote("");
     setProofFile(null);
-    setChannels({ email: true, notification: true });
     setIdempotencyKey(typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
-    setCreatedLink(null);
-    setCopied(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -254,40 +242,6 @@ export function NewPaymentSheet({
       toast.error(err instanceof Error ? err.message : "Δεν καταχωρήθηκε η πληρωμή.");
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const submitLink = async () => {
-    if (!resetSubmitError()) return;
-    setSubmitting(true);
-    try {
-      const channelList = [...(channels.email ? ["email"] : []), ...(channels.notification ? ["notification"] : [])];
-      const response = await api.post<{ linkUrl: string }>(`/clients/${clientId}/payments/link`, {
-        packageId,
-        months: durationMonths,
-        startMode,
-        channels: channelList,
-        ...(hasCustomAmount ? { customAmount: amount, reason: customReason.trim() } : {}),
-        idempotencyKey,
-      });
-      setCreatedLink(response.linkUrl);
-      toast.success("Το link στάλθηκε");
-      onCreated();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Δεν δημιουργήθηκε το link.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const copyLink = async () => {
-    if (!createdLink) return;
-    try {
-      await navigator.clipboard.writeText(createdLink);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast.error("Δεν αντιγράφηκε το link.");
     }
   };
 
@@ -438,89 +392,42 @@ export function NewPaymentSheet({
             </RadioGroupPrimitive>
           </section>
 
-          {/* Step 3 — How they pay */}
+          {/* Step 3 — Payment method */}
           <section className="space-y-2.5 border-t border-border pt-5">
-            <StepHeading number={3} title="Πώς πληρώνει" />
-            <RadioGroupPrimitive value={payMode} onValueChange={(value) => setPayMode(value as "paid" | "link")} className="grid grid-cols-2 gap-2">
-              <RadioPrimitive.Root
-                value="paid"
-                render={<div className="group flex min-w-0 flex-col gap-1.5 rounded-2xl border bg-card p-3 data-[checked]:border-2 data-[checked]:border-foreground data-[checked]:p-[11px]" />}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="grid size-8 place-items-center rounded-[10px] bg-muted group-data-[checked]:bg-accent"><Banknote className="size-4" /></span>
-                  <span className="flex size-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-muted-foreground/40 group-data-[checked]:border-[5px] group-data-[checked]:border-foreground" />
-                </div>
-                <p className="text-[13px] font-extrabold">Πληρώθηκε ήδη</p>
-                <p className="text-[11px] leading-snug text-muted-foreground">Μετρητά ή κατάθεση · ενεργή αμέσως</p>
-              </RadioPrimitive.Root>
-              <RadioPrimitive.Root
-                value="link"
-                render={<div className="group flex min-w-0 flex-col gap-1.5 rounded-2xl border bg-card p-3 data-[checked]:border-2 data-[checked]:border-foreground data-[checked]:p-[11px]" />}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="grid size-8 place-items-center rounded-[10px] bg-muted group-data-[checked]:bg-accent"><CreditCard className="size-4" /></span>
-                  <span className="flex size-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-muted-foreground/40 group-data-[checked]:border-[5px] group-data-[checked]:border-foreground" />
-                </div>
-                <p className="text-[13px] font-extrabold">Στείλε link πληρωμής</p>
-                <p className="text-[11px] leading-snug text-muted-foreground">Κάρτα ή PayPal · ενεργή όταν πληρώσει</p>
-              </RadioPrimitive.Root>
-            </RadioGroupPrimitive>
-
-            {payMode === "paid" ? (
-              <div className="space-y-3">
-                <div className="flex gap-2">
-                  <Button type="button" variant={method === "cash" ? "default" : "outline"} onClick={() => setMethod("cash")} className="h-9 flex-1 text-xs"><Banknote className="mr-1.5 size-3.5" />Μετρητά</Button>
-                  <Button type="button" variant={method === "bank" ? "default" : "outline"} onClick={() => setMethod("bank")} className="h-9 flex-1 text-xs"><Landmark className="mr-1.5 size-3.5" />Κατάθεση</Button>
-                </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <Label className="text-xs font-bold text-muted-foreground">Ημερομηνία παραλαβής</Label>
-                    <Popover>
-                      <PopoverTrigger render={<Button type="button" variant="outline" className="mt-1 h-9 w-full justify-start text-xs font-bold" />}>
-                        <CalendarIcon className="mr-1.5 size-3.5" />{periodLabel(paidAt)}
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0" align="start">
-                        <Calendar mode="single" selected={new Date(`${paidAt}T00:00:00`)} endMonth={new Date()} onSelect={(date) => date && setPaidAt(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`)} />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-                  <div>
-                    <Label className="text-xs font-bold text-muted-foreground">Σημείωση (προαιρετικό)</Label>
-                    <Input value={note} onChange={(event) => setNote(event.target.value)} className="mt-1 h-9 text-xs" placeholder="π.χ. στο γυμναστήριο" />
-                  </div>
-                </div>
-                {method === "bank" && (
-                  <div>
-                    <input id="payment-proof-input" type="file" accept="image/png,image/jpeg,application/pdf" className="hidden" onChange={(event) => setProofFile(event.target.files?.[0] || null)} />
-                    <label htmlFor="payment-proof-input" className="flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-muted-foreground/40 px-3 py-2.5 text-xs font-bold text-muted-foreground hover:border-foreground hover:text-foreground">
-                      <Paperclip className="size-3.5 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate">{proofFile ? proofFile.name : "Ανέβασμα αποδεικτικού (προαιρετικό)"}</span>
-                      {proofFile && <button type="button" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setProofFile(null); }} className="shrink-0"><X className="size-3.5" /></button>}
-                    </label>
-                  </div>
-                )}
+            <StepHeading number={3} title="Μέθοδος πληρωμής" />
+            <div className="space-y-3">
+              <div className="flex gap-2">
+                <Button type="button" variant={method === "cash" ? "default" : "outline"} onClick={() => setMethod("cash")} className="h-9 flex-1 text-xs"><Banknote className="mr-1.5 size-3.5" />Μετρητά</Button>
+                <Button type="button" variant={method === "bank" ? "default" : "outline"} onClick={() => setMethod("bank")} className="h-9 flex-1 text-xs"><Landmark className="mr-1.5 size-3.5" />Κατάθεση</Button>
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="flex gap-4 text-xs font-bold">
-                  <label className="flex items-center gap-1.5"><Checkbox checked={channels.email} onCheckedChange={(checked) => setChannels((current) => ({ ...current, email: checked === true }))} /><Mail className="size-3.5" />Email</label>
-                  <label className="flex items-center gap-1.5"><Checkbox checked={channels.notification} onCheckedChange={(checked) => setChannels((current) => ({ ...current, notification: checked === true }))} />Ειδοποίηση στην εφαρμογή</label>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <Label className="text-xs font-bold text-muted-foreground">Ημερομηνία παραλαβής</Label>
+                  <Popover>
+                    <PopoverTrigger render={<Button type="button" variant="outline" className="mt-1 h-9 w-full justify-start text-xs font-bold" />}>
+                      <CalendarIcon className="mr-1.5 size-3.5" />{periodLabel(paidAt)}
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-0" align="start">
+                      <Calendar mode="single" selected={new Date(`${paidAt}T00:00:00`)} endMonth={new Date()} onSelect={(date) => date && setPaidAt(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`)} />
+                    </PopoverContent>
+                  </Popover>
                 </div>
-                {createdLink ? (
-                  <div className="flex items-center gap-2 rounded-xl border border-border px-3 py-2.5">
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs">{createdLink}</span>
-                    <Button type="button" size="sm" onClick={copyLink} className="h-7 shrink-0 rounded-full px-2.5 text-[11px]">
-                      {copied ? <Check className="mr-1 size-3" /> : <Copy className="mr-1 size-3" />}{copied ? "Έγινε" : "Αντιγραφή"}
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-dashed border-muted-foreground/40 px-3 py-2.5 text-xs text-muted-foreground">Το link θα δημιουργηθεί κατά την αποστολή.</div>
-                )}
-                <div className="flex gap-2 rounded-xl bg-muted/60 px-3 py-2.5 text-[11px] leading-[1.4] text-muted-foreground">
-                  <span>Ο πελάτης πληρώνει με κάρτα ή PayPal. Η συνδρομή ενεργοποιείται αυτόματα όταν ολοκληρωθεί η πληρωμή. Το link λήγει σε 7 ημέρες.</span>
+                <div>
+                  <Label className="text-xs font-bold text-muted-foreground">Σημείωση (προαιρετικό)</Label>
+                  <Input value={note} onChange={(event) => setNote(event.target.value)} className="mt-1 h-9 text-xs" placeholder="π.χ. στο γυμναστήριο" />
                 </div>
               </div>
-            )}
+              {method === "bank" && (
+                <div>
+                  <input id="payment-proof-input" type="file" accept="image/png,image/jpeg,application/pdf" className="hidden" onChange={(event) => setProofFile(event.target.files?.[0] || null)} />
+                  <label htmlFor="payment-proof-input" className="flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-muted-foreground/40 px-3 py-2.5 text-xs font-bold text-muted-foreground hover:border-foreground hover:text-foreground">
+                    <Paperclip className="size-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{proofFile ? proofFile.name : "Ανέβασμα αποδεικτικού (προαιρετικό)"}</span>
+                    {proofFile && <button type="button" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setProofFile(null); }} className="shrink-0"><X className="size-3.5" /></button>}
+                  </label>
+                </div>
+              )}
+            </div>
           </section>
 
           {/* Summary */}
@@ -531,25 +438,16 @@ export function NewPaymentSheet({
             </div>
             <div className="flex justify-between gap-2 text-xs"><span className="text-muted-foreground">Περίοδος</span><b className="text-right">{periodLabel(startDate)} → {periodLabel(endDate)}</b></div>
             <div className="flex justify-between gap-2 text-xs"><span className="text-muted-foreground">Πόντοι πελάτη</span><b className="text-right text-accent">+{pointsPreview.toLocaleString("el-GR")} ({cashbackPercent}%){showEarlyBonus ? ` +${earlyRenewalPoints.toLocaleString("el-GR")} πρόωρη` : ""}</b></div>
-            <div className="flex justify-between gap-2 text-xs"><span className="text-muted-foreground">Μετά την καταχώριση</span><b className="text-right">{payMode === "paid" ? `Εγκεκριμένη · ξεκινά ${periodLabel(startDate)}` : "Σε αναμονή πληρωμής"}</b></div>
+            <div className="flex justify-between gap-2 text-xs"><span className="text-muted-foreground">Μετά την καταχώριση</span><b className="text-right">{`Εγκεκριμένη · ξεκινά ${periodLabel(startDate)}`}</b></div>
           </div>
         </div>
 
         <SheetFooter className="flex-row border-t border-border px-6 py-4">
           {!isMobile && <Button type="button" variant="outline" onClick={() => onOpenChange(false)} className="h-11">Ακύρωση</Button>}
-          {payMode === "paid" ? (
-            <Button type="button" onClick={submitPaid} disabled={submitting || !canSubmit} variant="lime" className="h-11 flex-1">
-              {submitting ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Check className="mr-1.5 size-4" />}
-              {submitting ? "Καταχώριση..." : `Καταχώριση ${amount.toFixed(2)} €`}
-            </Button>
-          ) : createdLink ? (
-            <Button type="button" onClick={() => onOpenChange(false)} variant="lime" className="h-11 flex-1">Κλείσιμο</Button>
-          ) : (
-            <Button type="button" onClick={submitLink} disabled={submitting || !canSubmit} variant="lime" className="h-11 flex-1">
-              {submitting ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Mail className="mr-1.5 size-4" />}
-              {submitting ? "Αποστολή..." : `Αποστολή link · ${amount.toFixed(2)} €`}
-            </Button>
-          )}
+          <Button type="button" onClick={submitPaid} disabled={submitting || !canSubmit} variant="lime" className="h-11 flex-1">
+            {submitting ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Check className="mr-1.5 size-4" />}
+            {submitting ? "Καταχώριση..." : `Καταχώριση ${amount.toFixed(2)} €`}
+          </Button>
         </SheetFooter>
       </SheetContent>
     </Sheet>
