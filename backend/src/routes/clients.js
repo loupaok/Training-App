@@ -3899,6 +3899,335 @@ router.post('/:id/payments', authorizeRole(['coach', 'admin']), [
   }
 });
 
+// --- Νέα πληρωμή (package-based): createManualPayment + createPaymentLink ---------------------------------
+
+async function ensurePaymentActionColumns(connection) {
+  for (const statement of [
+    'ALTER TABLE payments ADD COLUMN idempotency_key VARCHAR(64) NULL',
+    'ALTER TABLE payments ADD UNIQUE KEY idx_payments_idempotency (idempotency_key)',
+    'ALTER TABLE payments ADD COLUMN link_token VARCHAR(40) NULL',
+    'ALTER TABLE payments ADD UNIQUE KEY idx_payments_link_token (link_token)',
+    'ALTER TABLE payments ADD COLUMN link_expires_at DATETIME NULL',
+    'ALTER TABLE payments ADD COLUMN channels_json JSON NULL',
+  ]) {
+    try {
+      await connection.query(statement);
+    } catch (error) {
+      if (error.code !== 'ER_DUP_FIELDNAME' && error.code !== 'ER_DUP_KEYNAME') throw error;
+    }
+  }
+}
+
+function planTypeForMonths(months) {
+  return months === 3 ? 'quarterly' : months === 6 ? 'semi_annual' : months === 12 ? 'annual' : months === 1 ? 'monthly' : 'custom';
+}
+
+// "Μετά τη λήξη της τρέχουσας" chains behind the furthest end_date among the
+// client's active/expiring_soon subscriptions (so it also queues behind an
+// already-queued upcoming payment). "Από σήμερα" starts immediately and
+// forfeits any remaining days on the current subscription(s).
+// Dates are kept as plain 'YYYY-MM-DD' strings from MySQL's own DATE_FORMAT
+// the whole way through. Round-tripping a DATE column through `new Date(...)
+// .toISOString()` shifts the value by a day on any server whose local
+// timezone is ahead of UTC (e.g. Europe/Athens, UTC+2), since mysql2 returns
+// DATE values at local midnight but toISOString() always renders in UTC.
+async function resolvePaymentStartDate(connection, clientId, startMode) {
+  const [[todayRow]] = await connection.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') AS today");
+  const today = todayRow.today;
+  if (startMode === 'from_today') {
+    await connection.query(
+      `UPDATE subscriptions SET end_date = CURDATE()
+       WHERE client_id = ? AND status IN ('active', 'expiring_soon') AND end_date > CURDATE()`,
+      [clientId]
+    );
+    return { startDate: today, startsImmediately: true };
+  }
+  const [[anchor]] = await connection.query(
+    `SELECT DATE_FORMAT(MAX(end_date), '%Y-%m-%d') AS end_date FROM subscriptions
+     WHERE client_id = ? AND status IN ('active', 'expiring_soon') AND end_date >= CURDATE()`,
+    [clientId]
+  );
+  const startDate = anchor?.end_date || today;
+  return { startDate, startsImmediately: startDate <= today };
+}
+
+const paymentActionValidators = [
+  body('packageId').isInt({ gt: 0 }).withMessage('Package id required'),
+  body('months').isInt({ min: 1, max: 12 }).withMessage('Valid duration required'),
+  body('startMode').isIn(['after_current', 'from_today']).withMessage('Valid start mode required'),
+  body('customAmount').optional({ nullable: true, checkFalsy: true }).isFloat({ gt: 0 }).withMessage('Custom amount must be greater than 0'),
+  body('reason').custom((value, { req }) => {
+    const hasCustomAmount = req.body.customAmount != null && req.body.customAmount !== '';
+    if (hasCustomAmount && !String(value || '').trim()) throw new Error('Reason required for a custom amount');
+    return true;
+  }),
+  body('idempotencyKey').isString().isLength({ min: 8, max: 64 }).withMessage('Idempotency key required'),
+];
+
+// POST /clients/:id/payments/manual — coach/admin records a payment already
+// received (cash or bank transfer) and activates the subscription immediately.
+router.post('/:id/payments/manual', authorizeRoleOrPermission(['coach', 'admin'], 'approve_payments'), (req, res, next) => {
+  paymentProofUpload.single('proof')(req, res, (err) => {
+    if (err) return res.status(400).json({ message: err.message });
+    next();
+  });
+}, [
+  ...paymentActionValidators,
+  body('method').isIn(['cash', 'bank', 'bank_transfer']).withMessage('Valid payment method required'),
+  body('paidAt').optional({ nullable: true, checkFalsy: true }).isISO8601().withMessage('Valid paid date required'),
+  body('note').optional({ nullable: true, checkFalsy: true }).isString().trim().isLength({ max: 500 }),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  const connection = await pool.getConnection();
+  try {
+    const clientId = Number(req.params.id);
+    const { packageId, startMode, customAmount, reason, idempotencyKey, paidAt, note } = req.body;
+    const durationMonths = Number(req.body.months);
+    const method = req.body.method === 'bank' ? 'bank_transfer' : req.body.method;
+    const hasCustomAmount = customAmount != null && customAmount !== '';
+
+    const [clientRows] = await connection.query('SELECT id FROM users WHERE id = ? AND role = "client" LIMIT 1', [clientId]);
+    if (!clientRows.length) {
+      connection.release();
+      return res.status(404).json({ message: 'Client not found' });
+    }
+
+    await ensurePackagesSchema(connection);
+    await ensurePaymentProofColumns(connection);
+    await ensurePaymentActionColumns(connection);
+
+    const [[existing]] = await connection.query(
+      'SELECT id, subscription_id FROM payments WHERE client_id = ? AND idempotency_key = ? LIMIT 1',
+      [clientId, idempotencyKey]
+    );
+    if (existing) {
+      connection.release();
+      return res.status(200).json({ message: 'Η πληρωμή είχε ήδη καταχωρηθεί.', id: existing.id, subscriptionId: existing.subscription_id, idempotent: true });
+    }
+
+    const quote = await getPackageQuote(connection, Number(packageId), durationMonths);
+    if (!quote) {
+      connection.release();
+      return res.status(400).json({ message: 'Μη έγκυρο πακέτο ή διάρκεια.' });
+    }
+
+    const amount = hasCustomAmount ? Number(customAmount) : quote.price;
+    const priceCents = hasCustomAmount ? Math.round(Number(customAmount) * 100) : quote.priceCents;
+    const planName = `${quote.package.name} · ${durationMonths === 1 ? '1 μήνας' : `${durationMonths} μήνες`}`;
+    const features = [...quote.commonFeatures, ...quote.features];
+    const coachId = req.user.id;
+
+    await connection.beginTransaction();
+
+    const { startDate, startsImmediately } = await resolvePaymentStartDate(connection, clientId, startMode);
+    const [[period]] = await connection.query(
+      "SELECT DATE_FORMAT(DATE_ADD(?, INTERVAL ? MONTH), '%Y-%m-%d') AS end_date",
+      [startDate, durationMonths]
+    );
+    const endDate = period.end_date;
+
+    const [subscriptionResult] = await connection.query(
+      `INSERT INTO subscriptions
+         (client_id, coach_id, plan_id, plan_name, plan_type, price, currency, start_date, end_date, status,
+          package_id, duration_months, price_cents, package_name_snapshot, features_snapshot)
+       VALUES (?, ?, NULL, ?, ?, ?, 'EUR', ?, ?, 'active', ?, ?, ?, ?, ?)`,
+      [clientId, coachId, planName, planTypeForMonths(durationMonths), amount, startDate, endDate,
+        quote.package.id, durationMonths, priceCents, quote.package.name, JSON.stringify(features)]
+    );
+
+    const noteLines = [];
+    if (note) noteLines.push(note);
+    if (hasCustomAmount) noteLines.push(`Άλλο ποσό: ${reason}`);
+    noteLines.push('Καταχωρήθηκε ως εγκεκριμένη από coach/admin (Παρελήφθη).');
+    const proofUrl = req.file ? req.file.path.replace(/\\/g, '/') : null;
+
+    const [paymentResult] = await connection.query(
+      `INSERT INTO payments
+         (client_id, coach_id, subscription_id, amount, currency, method, status, notes, paid_at,
+          proof_url, proof_uploaded_at, package_id, duration_months, price_cents, package_name_snapshot, features_snapshot, idempotency_key)
+       VALUES (?, ?, ?, ?, 'EUR', ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [clientId, coachId, subscriptionResult.insertId, amount, method, noteLines.join('\n'),
+        paidAt || new Date(), proofUrl, proofUrl ? new Date() : null,
+        quote.package.id, durationMonths, priceCents, quote.package.name, JSON.stringify(features), idempotencyKey]
+    );
+
+    await connection.query(
+      'UPDATE users SET status = "active", approved_at = COALESCE(approved_at, NOW()), approved_by = COALESCE(approved_by, ?) WHERE id = ? AND role = "client"',
+      [req.user.id, clientId]
+    );
+
+    await logClientActivity(connection, {
+      clientId,
+      action: `Χειροκίνητη πληρωμή €${amount.toFixed(2)} (${method === 'cash' ? 'Μετρητά' : 'Τραπεζικό έμβασμα'}) - ${planName}`,
+      performedBy: req.user.id,
+      details: { paymentId: paymentResult.insertId, subscriptionId: subscriptionResult.insertId, packageId: quote.package.id, durationMonths, startDate, endDate },
+    });
+
+    await connection.commit();
+
+    try {
+      await syncDiscordSubscriptionRole(connection, clientId);
+    } catch (error) {
+      console.error('Discord role sync after manual payment failed:', error.message);
+    }
+    await awardPoints(connection, { clientId, paymentId: paymentResult.insertId, planNameOverride: quote.package.name });
+    await notifyUser(connection, clientId, {
+      clientId,
+      paymentId: paymentResult.insertId,
+      type: 'payment_approved',
+      title: 'Η πληρωμή σου καταχωρήθηκε',
+      body: `${planName} · ${amount.toFixed(2)} € — η συνδρομή σου ${startsImmediately ? 'είναι ενεργή' : `ξεκινά στις ${new Date(startDate).toLocaleDateString('el-GR')}`}.`,
+      linkUrl: '/client-billing',
+    });
+    connection.release();
+
+    res.status(201).json({
+      message: 'Η πληρωμή καταχωρήθηκε',
+      id: paymentResult.insertId,
+      subscriptionId: subscriptionResult.insertId,
+      startDate,
+      endDate,
+      status: 'completed',
+    });
+  } catch (error) {
+    await connection.rollback();
+    connection.release();
+    console.error(error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// POST /clients/:id/payments/link — coach/admin sends a Stripe/PayPal payment
+// link. The payment and its subscription stay pending until the public link
+// page and its webhook confirm payment (wired in a later step); the period is
+// computed and fixed now so the summary is accurate immediately.
+router.post('/:id/payments/link', authorizeRoleOrPermission(['coach', 'admin'], 'approve_payments'), [
+  ...paymentActionValidators,
+  body('channels').optional({ nullable: true }).isArray().withMessage('Channels must be a list'),
+  body('channels.*').optional().isIn(['email', 'notification']),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  const connection = await pool.getConnection();
+  try {
+    const clientId = Number(req.params.id);
+    const { packageId, startMode, customAmount, reason, idempotencyKey } = req.body;
+    const durationMonths = Number(req.body.months);
+    const channels = Array.isArray(req.body.channels) && req.body.channels.length ? req.body.channels : ['email', 'notification'];
+    const hasCustomAmount = customAmount != null && customAmount !== '';
+
+    const [clientRows] = await connection.query(
+      'SELECT id, full_name, email FROM users WHERE id = ? AND role = "client" LIMIT 1',
+      [clientId]
+    );
+    if (!clientRows.length) {
+      connection.release();
+      return res.status(404).json({ message: 'Client not found' });
+    }
+
+    await ensurePackagesSchema(connection);
+    await ensurePaymentActionColumns(connection);
+
+    const [[existing]] = await connection.query(
+      'SELECT id, subscription_id, link_token FROM payments WHERE client_id = ? AND idempotency_key = ? LIMIT 1',
+      [clientId, idempotencyKey]
+    );
+    if (existing) {
+      connection.release();
+      return res.status(200).json({
+        message: 'Το link είχε ήδη δημιουργηθεί.', id: existing.id, subscriptionId: existing.subscription_id,
+        linkToken: existing.link_token, linkUrl: `${paymentFrontendUrl()}/pay/${existing.link_token}`, idempotent: true,
+      });
+    }
+
+    const quote = await getPackageQuote(connection, Number(packageId), durationMonths);
+    if (!quote) {
+      connection.release();
+      return res.status(400).json({ message: 'Μη έγκυρο πακέτο ή διάρκεια.' });
+    }
+
+    const amount = hasCustomAmount ? Number(customAmount) : quote.price;
+    const priceCents = hasCustomAmount ? Math.round(Number(customAmount) * 100) : quote.priceCents;
+    const planName = `${quote.package.name} · ${durationMonths === 1 ? '1 μήνας' : `${durationMonths} μήνες`}`;
+    const features = [...quote.commonFeatures, ...quote.features];
+    const coachId = req.user.id;
+    const linkToken = crypto.randomBytes(16).toString('hex');
+
+    await connection.beginTransaction();
+
+    const { startDate } = await resolvePaymentStartDate(connection, clientId, startMode);
+    const [[period]] = await connection.query(
+      "SELECT DATE_FORMAT(DATE_ADD(?, INTERVAL ? MONTH), '%Y-%m-%d') AS end_date",
+      [startDate, durationMonths]
+    );
+    const endDate = period.end_date;
+
+    const [subscriptionResult] = await connection.query(
+      `INSERT INTO subscriptions
+         (client_id, coach_id, plan_id, plan_name, plan_type, price, currency, start_date, end_date, status,
+          package_id, duration_months, price_cents, package_name_snapshot, features_snapshot)
+       VALUES (?, ?, NULL, ?, ?, ?, 'EUR', ?, ?, 'pending_payment', ?, ?, ?, ?, ?)`,
+      [clientId, coachId, planName, planTypeForMonths(durationMonths), amount, startDate, endDate,
+        quote.package.id, durationMonths, priceCents, quote.package.name, JSON.stringify(features)]
+    );
+
+    const noteLines = ['Link πληρωμής εστάλη από coach/admin.'];
+    if (hasCustomAmount) noteLines.push(`Άλλο ποσό: ${reason}`);
+
+    const [paymentResult] = await connection.query(
+      `INSERT INTO payments
+         (client_id, coach_id, subscription_id, amount, currency, method, status, notes,
+          package_id, duration_months, price_cents, package_name_snapshot, features_snapshot,
+          idempotency_key, link_token, link_expires_at, channels_json)
+       VALUES (?, ?, ?, ?, 'EUR', 'other', 'pending', ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 7 DAY), ?)`,
+      [clientId, coachId, subscriptionResult.insertId, amount, noteLines.join('\n'),
+        quote.package.id, durationMonths, priceCents, quote.package.name, JSON.stringify(features),
+        idempotencyKey, linkToken, JSON.stringify(channels)]
+    );
+
+    await logClientActivity(connection, {
+      clientId,
+      action: `Στάλθηκε link πληρωμής €${amount.toFixed(2)} - ${planName}`,
+      performedBy: req.user.id,
+      details: { paymentId: paymentResult.insertId, subscriptionId: subscriptionResult.insertId, packageId: quote.package.id, durationMonths, startDate, endDate, linkToken },
+    });
+
+    await connection.commit();
+
+    const linkUrl = `${paymentFrontendUrl()}/pay/${linkToken}`;
+    if (channels.length) {
+      await notifyUser(connection, clientId, {
+        clientId,
+        paymentId: paymentResult.insertId,
+        type: 'payment_link_sent',
+        title: 'Νέο link πληρωμής',
+        body: `${planName} · ${amount.toFixed(2)} €. Ολοκλήρωσε την πληρωμή μέσα σε 7 ημέρες: ${linkUrl}`,
+        linkUrl: '/client-billing',
+      });
+    }
+    connection.release();
+
+    res.status(201).json({
+      message: 'Το link πληρωμής δημιουργήθηκε',
+      id: paymentResult.insertId,
+      subscriptionId: subscriptionResult.insertId,
+      linkToken,
+      linkUrl,
+      startDate,
+      endDate,
+      status: 'pending',
+    });
+  } catch (error) {
+    await connection.rollback();
+    connection.release();
+    console.error(error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
 // Payments are accounting history. They are never deleted; use approve/reject for pending payments.
 router.delete('/:id/payments/:paymentId', authorizeRole(['coach', 'admin']), async (_req, res) => {
   res.status(405).json({ message: 'Payments cannot be deleted. Use approval or rejection for pending payments.' });
