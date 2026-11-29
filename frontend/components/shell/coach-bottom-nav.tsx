@@ -27,10 +27,13 @@ function visibleSections(user: AuthUser | null): CoachNavSection[] {
     )
     .flatMap((section) => {
       if (!section.children) return [section];
-      if (!canSeeCoachSettings && !(section.key === "management" && canSendAnnouncements)) return [];
-      return section.children
+      // coachOrAdminOnly groups are already excluded above when the viewer can't
+      // see them. A plain section with children (like Updates) keeps itself as a
+      // standalone item too, instead of being replaced entirely by its children.
+      const children = section.children
         .filter((child) => !child.adminOnly || isAdmin || (child.key === "manual-notifications" && canSendAnnouncements))
         .map((child) => ({ ...child, path: child.path, key: child.key }));
+      return section.path ? [section, ...children] : children;
     })
     .filter((item) => Boolean(item.path));
 }

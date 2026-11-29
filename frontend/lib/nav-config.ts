@@ -18,7 +18,6 @@ import {
   Apple,
   Pill,
   Images,
-  LayoutGrid,
   HelpCircle,
   ClipboardList,
   ClipboardCheck,
@@ -53,8 +52,15 @@ export interface CoachNavSection {
 export const coachNavSections: CoachNavSection[] = [
   { key: "dashboard", label: "Dashboard", path: "/dashboard", icon: LayoutDashboard },
   { key: "clients", label: "Πελάτες", path: "/clients", icon: Users },
-  { key: "updates", label: "Updates", path: "/coach/updates", icon: ClipboardList },
-  { key: "monthly-reviews", label: "Μηνιαίες ανασκοπήσεις", path: "/coach/monthly-reviews", icon: ClipboardCheck },
+  {
+    key: "updates",
+    label: "Updates",
+    path: "/coach/updates",
+    icon: ClipboardList,
+    children: [
+      { key: "monthly-reviews", label: "Μηνιαίες ανασκοπήσεις", path: "/coach/monthly-reviews", icon: ClipboardCheck },
+    ],
+  },
   { key: "messages", label: "Μηνύματα", path: "/coach/messages", icon: MessageCircleMore },
   { key: "exercises", label: "Βιβλιοθήκη Ασκήσεων", path: "/exercises", icon: Dumbbell },
   {
