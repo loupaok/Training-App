@@ -163,7 +163,7 @@ export function ReviewSheet({ detail, loading, queueMode, index, total, onClose,
   onClose: () => void; onMove: (direction: -1 | 1) => void;
   onReview: () => Promise<void>; onReply: (message: string) => Promise<void>; onRemind: () => Promise<void>;
 }) {
-  const [reply, setReply] = useState(""); const [saving, setSaving] = useState<"review" | "reply" | null>(null);
+  const [reply, setReply] = useState(""); const [saving, setSaving] = useState<"review" | "reply" | "remind" | null>(null);
   const replyRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => setReply(detail ? detail.review.coachReply || buildReplyDraft(detail) : ""), [detail?.review.id, detail?.review.coachReply]);
 
@@ -187,7 +187,9 @@ export function ReviewSheet({ detail, loading, queueMode, index, total, onClose,
   const review = detail?.review;
   const delta = detail?.summary.weights.delta;
   const expired = review?.status === "expired";
-  const mark = async () => { if (!review || expired) return; setSaving("review"); try { await onReview(); } finally { setSaving(null); } };
+  const reviewed = review?.status === "reviewed" || review?.status === "replied";
+  const alreadySent = review?.status === "replied" && reply.trim() === (review.coachReply || "").trim();
+  const mark = async () => { if (!review || expired || reviewed) return; setSaving("review"); try { await onReview(); } finally { setSaving(null); } };
   const send = async () => { if (!review || expired || !reply.trim()) return; setSaving("reply"); try { await onReply(reply.trim()); } finally { setSaving(null); } };
 
   return <Sheet open={Boolean(detail) || loading} onOpenChange={(open) => !open && onClose()}>
@@ -281,9 +283,9 @@ export function ReviewSheet({ detail, loading, queueMode, index, total, onClose,
       </div>}
 
       <div className="sticky bottom-0 flex flex-col gap-2 border-t bg-card px-6 py-4">
-        {expired ? <Button variant="outline" disabled={saving !== null} onClick={() => void (async () => { setSaving("review"); try { await onRemind(); } finally { setSaving(null); } })()} className="h-11 rounded-full font-extrabold"><Bell className="mr-1.5 h-4 w-4" />Υπενθύμιση</Button> : <div className="flex gap-2">
-          <Button variant="outline" disabled={saving !== null || !review} onClick={() => void mark()} className="h-11 rounded-full px-4 font-extrabold"><Check className="mr-1.5 h-4 w-4" />{queueMode ? "Ελέγχθηκε & επόμενη" : "Ελέγχθηκε"}</Button>
-          <Button disabled={saving !== null || !review || !reply.trim()} onClick={() => void send()} className="h-11 flex-1 rounded-full bg-accent px-3 font-extrabold text-accent-foreground"><Send className="mr-1.5 h-4 w-4 shrink-0" /><span className="truncate">Απάντηση με πλάνο</span></Button>
+        {expired ? <Button variant="outline" disabled={saving !== null} onClick={() => void (async () => { setSaving("remind"); try { await onRemind(); } finally { setSaving(null); } })()} className="h-11 rounded-full font-extrabold"><Bell className="mr-1.5 h-4 w-4" />Υπενθύμιση</Button> : <div className="flex gap-2">
+          <Button variant="outline" disabled={saving !== null || !review || reviewed} onClick={() => void mark()} className={`h-11 rounded-full px-4 font-extrabold ${reviewed ? "border-transparent bg-muted text-muted-foreground disabled:opacity-100" : ""}`}><Check className="mr-1.5 h-4 w-4" />{reviewed ? "Ελέγχθηκε" : queueMode ? "Ελέγχθηκε & επόμενη" : "Ελέγχθηκε"}</Button>
+          <Button disabled={saving !== null || !review || !reply.trim() || alreadySent} onClick={() => void send()} className={`h-11 flex-1 rounded-full px-3 font-extrabold ${alreadySent ? "bg-muted text-muted-foreground disabled:opacity-100" : "bg-accent text-accent-foreground"}`}>{alreadySent ? <Check className="mr-1.5 h-4 w-4 shrink-0" /> : <Send className="mr-1.5 h-4 w-4 shrink-0" />}<span className="truncate">{alreadySent ? "Στάλθηκε μήνυμα" : "Απάντηση"}</span></Button>
         </div>}
         <span className="hidden text-center text-[11px] text-muted-foreground sm:block">Πλήκτρα: <b>J/K</b> επόμενη/προηγούμενη · <b>E</b> ελέγχθηκε · <b>R</b> απάντηση · <b>Esc</b> κλείσιμο</span>
       </div>
