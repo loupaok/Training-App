@@ -5,6 +5,7 @@ import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { RadioGroup as RadioGroupPrimitive } from "@base-ui/react/radio-group";
 import {
   AlertTriangle,
+  ArrowLeft,
   Banknote,
   Calendar as CalendarIcon,
   Check,
@@ -27,6 +28,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { api } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 
@@ -129,6 +131,7 @@ export function NewPaymentSheet({
   pendingPayment,
   onCreated,
 }: NewPaymentSheetProps) {
+  const isMobile = useIsMobile();
   const [catalog, setCatalog] = useState<PackageCatalog | null>(null);
   const [pointsSettings, setPointsSettings] = useState<PointsSettings | null>(null);
   const hasActiveSubscription = currentSubscription?.status === "active" || currentSubscription?.status === "expiring_soon";
@@ -290,14 +293,25 @@ export function NewPaymentSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="flex w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-[540px]">
-        <SheetHeader className="gap-1 border-b border-border px-6 py-5">
-          <SheetTitle className="text-xl font-extrabold">Νέα πληρωμή</SheetTitle>
-          <SheetDescription className="text-xs">
-            {clientName || "Πελάτης"}
-            {currentSubscription?.plan_name ? ` · τώρα ${currentSubscription.plan_name}` : ""}
-            {currentSubscription?.end_date ? `, λήγει ${periodLabel(currentSubscription.end_date)}` : ""}
-          </SheetDescription>
+      <SheetContent
+        side={isMobile ? "bottom" : "right"}
+        showCloseButton={!isMobile}
+        className="flex w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-[540px] data-[side=bottom]:h-[100dvh] data-[side=bottom]:max-h-[100dvh] data-[side=bottom]:rounded-t-none"
+      >
+        <SheetHeader className={cn("gap-1 border-b border-border px-6 py-5", isMobile && "flex-row items-center gap-3 space-y-0")}>
+          {isMobile && (
+            <Button type="button" variant="outline" size="icon-sm" onClick={() => onOpenChange(false)} className="shrink-0 rounded-full" aria-label="Πίσω">
+              <ArrowLeft className="size-4" />
+            </Button>
+          )}
+          <div className="min-w-0">
+            <SheetTitle className="text-xl font-extrabold">Νέα πληρωμή</SheetTitle>
+            <SheetDescription className="text-xs">
+              {clientName || "Πελάτης"}
+              {currentSubscription?.plan_name ? ` · τώρα ${currentSubscription.plan_name}` : ""}
+              {currentSubscription?.end_date ? `, λήγει ${periodLabel(currentSubscription.end_date)}` : ""}
+            </SheetDescription>
+          </div>
         </SheetHeader>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
@@ -522,7 +536,7 @@ export function NewPaymentSheet({
         </div>
 
         <SheetFooter className="flex-row border-t border-border px-6 py-4">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} className="h-11">Ακύρωση</Button>
+          {!isMobile && <Button type="button" variant="outline" onClick={() => onOpenChange(false)} className="h-11">Ακύρωση</Button>}
           {payMode === "paid" ? (
             <Button type="button" onClick={submitPaid} disabled={submitting || !canSubmit} variant="lime" className="h-11 flex-1">
               {submitting ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Check className="mr-1.5 size-4" />}
