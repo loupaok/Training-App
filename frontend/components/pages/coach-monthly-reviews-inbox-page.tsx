@@ -98,12 +98,12 @@ function answerText(value: unknown) {
 function satisfactionTone(value: number | null) { if (value == null) return "bg-muted"; if (value >= 4) return "bg-accent"; if (value === 3) return "bg-[#f2cf7a]"; return "bg-[#e06b6b]"; }
 
 function SatisfactionBars({ satisfaction }: { satisfaction: Satisfaction }) {
-  const items: Array<{ key: keyof Satisfaction; label: string }> = [
+  const items: Array<{ key: "training" | "nutrition" | "consistency" | "communication"; label: string }> = [
     { key: "training", label: "Προπόνηση" }, { key: "nutrition", label: "Διατροφή" },
     { key: "consistency", label: "Συνέπεια" }, { key: "communication", label: "Επικοινωνία" },
   ];
   return <span className="flex gap-1.5">{items.map((item) => {
-    const value = satisfaction[item.key];
+    const value = satisfaction[item.key] ?? null;
     const tone = satisfactionTone(value);
     return <Tooltip key={item.key}><TooltipTrigger render={<span className="flex gap-0.5" />}>{Array.from({ length: 5 }, (_, index) => <i key={index} className={`h-3 w-1.5 rounded-full ${value != null && index < value ? tone : "bg-muted"}`} />)}</TooltipTrigger><TooltipContent>{item.label}{value != null ? `: ${value}/5` : ": —"}</TooltipContent></Tooltip>;
   })}</span>;

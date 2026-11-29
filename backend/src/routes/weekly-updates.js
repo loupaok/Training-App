@@ -289,6 +289,9 @@ function flagTier(flags) {
   return 2;
 }
 
+const shortGreekDateFormatter = new Intl.DateTimeFormat('el-GR', { day: 'numeric', month: 'short' });
+function shortGreekDate(value) { return value ? shortGreekDateFormatter.format(new Date(value)) : ''; }
+
 // Short Greek category label for a flag, used by the counts summary cards —
 // distinct from flag.label, which is the full per-review detail text.
 function flagCategory(flag) {
@@ -2206,7 +2209,7 @@ router.post('/monthly-reviews/:reviewId/reply', authorizeRole(['coach', 'admin',
     connection = await pool.getConnection();
     await ensureMonthlyReviewSchema(connection);
     const [[review]] = await connection.query(
-      `SELECT review.id, review.client_id FROM monthly_reviews review
+      `SELECT review.id, review.client_id, review.cycle_no, review.period_start, review.period_end FROM monthly_reviews review
        LEFT JOIN coach_clients coach_client ON coach_client.client_id = review.client_id AND coach_client.status = 'active'
        WHERE review.id = ? AND (? <> 'coach' OR coach_client.coach_id = ?) LIMIT 1`,
       [req.params.reviewId, req.user.role, req.user.id],
@@ -2223,16 +2226,20 @@ router.post('/monthly-reviews/:reviewId/reply', authorizeRole(['coach', 'admin',
     // The coach's reply is delivered as a real message, same as the normal
     // Μηνύματα thread — not a separate monthly-review-only notice — so the
     // client actually receives and reads it where every other message is.
+    // A source line is prefixed so the client can tell this message came
+    // from their monthly review and not a general chat message.
     await ensureMessagesSchema(connection);
+    const sourceLine = `📋 Σχετικά με τη μηνιαία ανασκόπηση (${review.cycle_no}ος μήνας, ${shortGreekDate(review.period_start)} – ${shortGreekDate(review.period_end)}):`;
+    const messageBody = `${sourceLine}\n\n${message}`;
     await connection.query(
       `INSERT INTO messages (client_id, coach_id, sender_role, body) VALUES (?, ?, 'coach', ?)`,
-      [review.client_id, req.user.id, message],
+      [review.client_id, req.user.id, messageBody],
     );
     try {
       const [[coachRow]] = await connection.query('SELECT full_name FROM users WHERE id = ?', [req.user.id]);
       await notifyUser(connection, review.client_id, {
         type: 'coach_message', title: `Μήνυμα από τον/την ${coachRow?.full_name || 'coach'}`,
-        body: message, linkUrl: '/client-messages',
+        body: messageBody, linkUrl: '/client-messages',
       });
     } catch (notificationError) { console.error('Monthly review reply notification failed:', notificationError); }
     res.json({ status: 'replied', coachReply: message, reviewedAt: new Date().toISOString() });
