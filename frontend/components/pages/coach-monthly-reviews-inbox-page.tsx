@@ -102,10 +102,10 @@ function SatisfactionBars({ satisfaction }: { satisfaction: Satisfaction }) {
     { key: "training", label: "Προπόνηση" }, { key: "nutrition", label: "Διατροφή" },
     { key: "consistency", label: "Συνέπεια" }, { key: "communication", label: "Επικοινωνία" },
   ];
-  return <span className="flex gap-1.5">{items.map((item) => {
+  return <span className="grid w-fit grid-cols-2 gap-x-2.5 gap-y-1">{items.map((item) => {
     const value = satisfaction[item.key] ?? null;
     const tone = satisfactionTone(value);
-    return <Tooltip key={item.key}><TooltipTrigger render={<span className="flex gap-0.5" />}>{Array.from({ length: 5 }, (_, index) => <i key={index} className={`h-3 w-1.5 rounded-full ${value != null && index < value ? tone : "bg-muted"}`} />)}</TooltipTrigger><TooltipContent>{item.label}{value != null ? `: ${value}/5` : ": —"}</TooltipContent></Tooltip>;
+    return <Tooltip key={item.key}><TooltipTrigger render={<span className="flex gap-0.5" />}>{Array.from({ length: 5 }, (_, index) => <i key={index} className={`h-2.5 w-1 rounded-full ${value != null && index < value ? tone : "bg-muted"}`} />)}</TooltipTrigger><TooltipContent>{item.label}{value != null ? `: ${value}/5` : ": —"}</TooltipContent></Tooltip>;
   })}</span>;
 }
 
