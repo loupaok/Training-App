@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { startTransition, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -76,6 +76,7 @@ import { AssignTemplateDialog } from "@/components/shared/assign-template-dialog
 import { CycleProtocolPanel } from "@/components/shared/cycle-protocol-panel";
 import { SupplementsPanel } from "@/components/shared/supplements-panel";
 import { ClientProfileTab } from "@/components/pages/client-profile-tab";
+import { NewPaymentSheet } from "@/components/pages/client-new-payment-sheet";
 
 const TrainingPlanEditor = dynamic(
   () => import("@/components/shared/training-plan-editor").then((module) => module.TrainingPlanEditor),
@@ -114,14 +115,6 @@ interface Payment {
   status?: string;
   notes?: string | null;
   paid_at?: string | null;
-}
-
-interface PricingPlanOption {
-  id: number | string;
-  name: string;
-  price: number | string;
-  period?: string;
-  isActive?: boolean;
 }
 
 interface WeeklyUpdate {
@@ -202,6 +195,8 @@ interface Subscription {
   start_date?: string;
   end_date?: string;
   daysRemaining?: number | null;
+  package_id?: number | null;
+  duration_months?: number | null;
 }
 
 interface UpdateSchedule {
@@ -964,6 +959,7 @@ function ClientDetailContent({ clientId }: { clientId: string }) {
                 rejectingPaymentId={rejectingPaymentId}
                 onUpdated={loadClientDetail}
                 openRequest={paymentDialogRequest}
+                onOpenRequestHandled={() => setPaymentDialogRequest(0)}
               />
                 <div className="space-y-5 xl:sticky xl:top-5">
                   <UpcomingSubscriptionsCard client={client} />
@@ -1651,35 +1647,6 @@ function clientPaymentNote(notes?: string | null): string | null {
 
   const manualLines = lines.filter((line) => !/^(Αναμένεται|Ανέβηκε αποδεικτικό|Επιβεβαιώθηκε online|Ακυρώθηκε από)/i.test(line));
   return manualLines.join(" ") || null;
-}
-
-function dateInputValue(date: Date): string {
-  const offset = date.getTimezoneOffset() * 60000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 10);
-}
-
-function planDurationMonths(period?: string): number {
-  const value = (period || "").toLocaleLowerCase("el-GR");
-  if (value.includes("12") || value.includes("έτος") || value.includes("year")) return 12;
-  if (value.includes("6") || value.includes("εξάμη")) return 6;
-  if (value.includes("3") || value.includes("τρίμη") || value.includes("quarter")) return 3;
-  if (value.includes("4")) return 4;
-  if (value.includes("2")) return 2;
-  return 1;
-}
-
-function endDateForPlan(startDate: string, period?: string): string {
-  const start = new Date(`${startDate}T00:00:00`);
-  if (Number.isNaN(start.getTime())) return startDate;
-  start.setMonth(start.getMonth() + planDurationMonths(period));
-  return dateInputValue(start);
-}
-
-function defaultPaymentEndDate(startDate: string): string {
-  const start = new Date(`${startDate}T00:00:00`);
-  if (Number.isNaN(start.getTime())) return startDate;
-  start.setDate(start.getDate() + 30);
-  return dateInputValue(start);
 }
 
 function shortDate(value?: string | null): string {
@@ -2734,6 +2701,7 @@ function PaymentsTab({
   rejectingPaymentId,
   onUpdated,
   openRequest = 0,
+  onOpenRequestHandled,
 }: {
   client: ClientRecord;
   clientId: string;
@@ -2743,14 +2711,10 @@ function PaymentsTab({
   rejectingPaymentId: number | string | null;
   onUpdated: () => void;
   openRequest?: number;
+  onOpenRequestHandled?: () => void;
 }) {
   const [payments, setPayments] = useState<Payment[]>(client.payments || []);
   const [open, setOpen] = useState(false);
-  const today = dateInputValue(new Date());
-  const [plans, setPlans] = useState<PricingPlanOption[]>([]);
-  const [form, setForm] = useState({ amount: "", method: "cash", planId: "", startDate: today, endDate: defaultPaymentEndDate(today), notes: "" });
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState("");
   const [paymentToDelete, setPaymentToDelete] = useState<Payment | null>(null);
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [deletingPayment, setDeletingPayment] = useState(false);
@@ -2771,51 +2735,6 @@ function PaymentsTab({
       // The detail response remains a usable fallback while the payment list loads.
     });
   }, [clientId]);
-
-  useEffect(() => {
-    let active = true;
-    api
-      .get<PricingPlanOption[]>("/pricing-plans?active=true")
-      .then((rows) => {
-        if (!active) return;
-        const activePlans = rows.filter((plan) => plan.isActive !== false);
-        setPlans(activePlans);
-        if (activePlans[0]) {
-          setForm((current) => current.planId ? current : {
-            ...current,
-            planId: String(activePlans[0].id),
-            amount: String(activePlans[0].price),
-            endDate: endDateForPlan(current.startDate, activePlans[0].period),
-          });
-        }
-      })
-      .catch(() => {
-        if (active) setPlans([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const submitManualPayment = async (event: FormEvent) => {
-    event.preventDefault();
-    setSaving(true);
-    setFormError("");
-    try {
-      await api.post(`/clients/${clientId}/payments`, {
-        ...form,
-        amount: Number(form.amount),
-        planId: form.planId ? Number(form.planId) : undefined,
-      });
-      setOpen(false);
-      setForm({ amount: "", method: "cash", planId: "", startDate: today, endDate: defaultPaymentEndDate(today), notes: "" });
-      onUpdated();
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Δεν καταχωρήθηκε η πληρωμή.");
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const deletePayment = async () => {
     if (!paymentToDelete) return;
@@ -2843,26 +2762,15 @@ function PaymentsTab({
   });
   const visiblePayments = showAllPayments ? filteredPayments : filteredPayments.slice(0, 9);
 
-  const openPaymentDialog = (nextOpen: boolean) => {
-    if (nextOpen) {
-      const todayValue = dateInputValue(new Date());
-      const currentEndDate = client.subscription?.end_date;
-      const currentEnd = currentEndDate ? new Date(`${currentEndDate}T00:00:00`) : null;
-      const isActiveSubscription = client.subscription?.status === "active" || client.subscription?.status === "expiring_soon";
-      const continuesSubscription = isActiveSubscription && currentEnd && !Number.isNaN(currentEnd.getTime()) && currentEnd.getTime() >= new Date(`${todayValue}T00:00:00`).getTime();
-      const startDate = continuesSubscription ? currentEndDate! : todayValue;
-      const selectedPlan = plans.find((plan) => String(plan.id) === form.planId);
-      setForm((current) => ({
-        ...current,
-        startDate,
-        endDate: selectedPlan ? endDateForPlan(startDate, selectedPlan.period) : defaultPaymentEndDate(startDate),
-      }));
-    }
-    setOpen(nextOpen);
-  };
-
   useEffect(() => {
-    if (openRequest > 0) openPaymentDialog(true);
+    // The counter is consumed and reset to 0 right away (rather than just
+    // read) so a later remount of this tab — e.g. the client-detail refresh
+    // this same sheet triggers on a successful submit — never sees a stale
+    // nonzero value and reopens the sheet on its own.
+    if (openRequest > 0) {
+      setOpen(true);
+      onOpenRequestHandled?.();
+    }
     // The request counter changes only when the header action is pressed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRequest]);
@@ -2887,92 +2795,16 @@ function PaymentsTab({
               <span className="grid size-8 place-items-center rounded-[10px] bg-[#0b0b0b] text-accent"><CreditCard className="size-[15px]" /></span>
               <div><CardTitle className="text-[15px] font-extrabold">Ιστορικό πληρωμών</CardTitle><p className="text-xs text-muted-foreground">Οι απορριφθείσες συμπτύσσονται · ενέργειες στο ⋯</p></div>
             </div>
-          <Dialog open={open} onOpenChange={openPaymentDialog}>
-            <DialogTrigger render={<Button className="h-[34px] rounded-full bg-[#0b0b0b] px-4 text-[13px] font-extrabold text-white hover:bg-[#252525]"><Plus className="mr-1.5 size-4" />Νέα πληρωμή</Button>} />
-            <DialogContent className="sm:max-w-md">
-              <DialogHeader>
-                <DialogTitle>Νέα Πληρωμή</DialogTitle>
-                <DialogDescription>Καταχώρησε μια πληρωμή που έγινε εκτός εφαρμογής (μετρητά, κάρτα κ.λπ.).</DialogDescription>
-              </DialogHeader>
-              <form onSubmit={submitManualPayment} className="space-y-4">
-                {formError && (
-                  <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200">
-                    {formError}
-                  </div>
-                )}
-                {client.subscription?.end_date && (client.subscription.status === "active" || client.subscription.status === "expiring_soon") && (
-                  <p className="text-sm text-muted-foreground">Τρέχουσα λήξη: {shortDate(client.subscription.end_date)}</p>
-                )}
-                <EditField label="Ποσό * (EUR)" type="number" value={form.amount} onChange={(value) => setForm((f) => ({ ...f, amount: value }))} />
-                <div>
-                  <Label className="text-xs font-bold text-slate-500 dark:text-slate-400">Τρόπος πληρωμής</Label>
-                  <Select
-                    items={[
-                      { value: "cash", label: "Μετρητά" },
-                      { value: "bank_transfer", label: "Τραπεζικό έμβασμα" },
-                      { value: "card", label: "Κάρτα" },
-                      { value: "stripe", label: "Stripe" },
-                    ]}
-                    value={form.method}
-                    onValueChange={(value) => value && setForm((f) => ({ ...f, method: value }))}
-                  >
-                    <SelectTrigger className="mt-1 h-10 w-full text-sm font-semibold">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="cash">Μετρητά</SelectItem>
-                      <SelectItem value="bank_transfer">Τραπεζικό έμβασμα</SelectItem>
-                      <SelectItem value="card">Κάρτα</SelectItem>
-                      <SelectItem value="stripe">Stripe</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <Label className="text-xs font-bold text-slate-500 dark:text-slate-400">Πλάνο</Label>
-                  <Select
-                    items={plans.map((plan) => ({ value: String(plan.id), label: `${plan.name} - ${money(plan.price)}` }))}
-                    value={form.planId}
-                    onValueChange={(value) => {
-                      const plan = plans.find((item) => String(item.id) === value);
-                      setForm((current) => ({
-                        ...current,
-                        planId: value || "",
-                        amount: plan ? String(plan.price) : current.amount,
-                        endDate: plan ? endDateForPlan(current.startDate, plan.period) : current.endDate,
-                      }));
-                    }}
-                  >
-                    <SelectTrigger className="mt-1 h-10 w-full text-sm font-semibold"><SelectValue placeholder="Επιλογή πλάνου" /></SelectTrigger>
-                    <SelectContent>
-                      {plans.map((plan) => <SelectItem key={plan.id} value={String(plan.id)}>{plan.name} - {money(plan.price)}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <EditField
-                    label="Ημερομηνία έναρξης *"
-                    type="date"
-                    value={form.startDate}
-                    onChange={(value) => setForm((current) => ({
-                      ...current,
-                      startDate: value,
-                      endDate: endDateForPlan(value, plans.find((plan) => String(plan.id) === current.planId)?.period),
-                    }))}
-                  />
-                  <EditField label="Ημερομηνία λήξης *" type="date" value={form.endDate} onChange={(value) => setForm((current) => ({ ...current, endDate: value }))} />
-                </div>
-                <div>
-                  <Label className="text-xs font-bold text-slate-500 dark:text-slate-400">Σημειώσεις</Label>
-                  <Textarea className="mt-1 min-h-20" value={form.notes} onChange={(event) => setForm((current) => ({ ...current, notes: event.target.value }))} />
-                </div>
-                <DialogFooter>
-                  <Button type="submit" disabled={saving}>
-                    {saving ? "Αποθήκευση..." : "Καταχώρηση"}
-                  </Button>
-                </DialogFooter>
-              </form>
-            </DialogContent>
-          </Dialog>
+          <Button type="button" onClick={() => setOpen(true)} className="h-[34px] rounded-full bg-[#0b0b0b] px-4 text-[13px] font-extrabold text-white hover:bg-[#252525]"><Plus className="mr-1.5 size-4" />Νέα πληρωμή</Button>
+          <NewPaymentSheet
+            open={open}
+            onOpenChange={setOpen}
+            clientId={clientId}
+            clientName={client.full_name}
+            currentSubscription={client.subscription}
+            pendingPayment={pendingPayment}
+            onCreated={() => { void loadPayments(); onUpdated(); }}
+          />
           </div>
           <div className="flex flex-wrap gap-1.5">
             {([

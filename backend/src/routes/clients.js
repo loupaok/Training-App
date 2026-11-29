@@ -3564,6 +3564,7 @@ router.get('/:id', authorizeRole(['coach', 'admin', 'moderator']), async (req, r
     await ensureClientDetailColumns(connection);
     await ensureClientSoftDeleteColumns(connection);
     await ensureDiscordSchema(connection);
+    await ensurePackagesSchema(connection);
 
     const [rows] = await connection.query(
       `SELECT u.id, u.email, u.full_name, u.profile_photo, u.bio, u.is_active,
@@ -3610,7 +3611,7 @@ router.get('/:id', authorizeRole(['coach', 'admin', 'moderator']), async (req, r
     }
     const registrationBody = await getRegistrationBodyFallback(connection, req.params.id);
     const [subscriptionRows] = await connection.query(
-      `SELECT id, plan_name, price, currency, start_date, end_date, status,
+      `SELECT id, plan_name, price, currency, start_date, end_date, status, package_id, duration_months,
               DATEDIFF(end_date, CURDATE()) AS days_remaining
        FROM subscriptions
        WHERE client_id = ?
