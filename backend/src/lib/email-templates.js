@@ -55,6 +55,18 @@ export function registrationEmail(clientName, planName) {
   };
 }
 
+export function passwordResetEmail(clientName, resetUrl) {
+  return {
+    subject: 'Επαναφορά κωδικού',
+    html: wrapEmail(
+      `<p>Γεια σου ${clientName || ''},</p>
+       <p>Ζητήθηκε επαναφορά του κωδικού σου. Αν δεν το ζήτησες εσύ, αγνόησε αυτό το email — ο κωδικός σου παραμένει ο ίδιος.</p>
+       <p>Ο σύνδεσμος ισχύει για 1 ώρα.</p>`,
+      { text: 'Ορισμός νέου κωδικού', url: resetUrl }
+    )
+  };
+}
+
 export function subscriptionExpiryEmail(clientName, daysLeft) {
   return {
     subject: `Η συνδρομή σου λήγει σε ${daysLeft} μέρες`,

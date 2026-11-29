@@ -44,7 +44,7 @@ export default function LoginPage() {
     event.preventDefault();
     setError("");
 
-    const result = await login(email, password);
+    const result = await login(email, password, remember);
     if (result.success) {
       router.push(result.redirectTo || "/");
     } else {
@@ -108,7 +108,7 @@ export default function LoginPage() {
               <div className="relative flex flex-col gap-2 [&_label]:absolute [&_label]:left-4 [&_label]:top-[11px] [&_label]:z-10 [&_label]:text-[11px] [&_label]:text-[#8a8a8a] [&_a]:hidden lg:[&_label]:static lg:[&_label]:text-[13px] lg:[&_label]:text-inherit lg:[&_a]:block">
                 <div className="contents lg:flex lg:items-baseline lg:justify-between">
                   <Label htmlFor="password" style={{ fontSize: "13px", fontWeight: 700 }}>Κωδικός</Label>
-                  <a href={`mailto:${contactEmail}`} style={{ fontSize: "13px", fontWeight: 600, color: "#555555" }} className="hover:underline">Ξέχασες τον κωδικό;</a>
+                  <Link href="/forgot-password" style={{ fontSize: "13px", fontWeight: 600, color: "#555555" }} className="hover:underline">Ξέχασες τον κωδικό;</Link>
                 </div>
                 <div className="relative [&_button]:!text-[#aaa] [&_button]:hover:!bg-transparent [&_button]:hover:!text-white lg:[&_button]:!text-[#6a6a6a] lg:[&_button]:hover:!bg-accent/10 lg:[&_button]:hover:!text-[#0b0b0b]">
                   <Input
@@ -123,7 +123,7 @@ export default function LoginPage() {
                   />
                   <Button type="button" variant="ghost" size="icon" onClick={() => setShowPassword((current) => !current)} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#6a6a6a]" aria-label={showPassword ? "Απόκρυψη κωδικού" : "Εμφάνιση κωδικού"}>{showPassword ? <EyeOff /> : <Eye />}</Button>
                 </div>
-                <a href={`mailto:${contactEmail}`} className="self-end text-[13px] font-semibold text-[#d0d0d0] hover:underline lg:hidden">Ξέχασες τον κωδικό;</a>
+                <Link href="/forgot-password" className="self-end text-[13px] font-semibold text-[#d0d0d0] hover:underline lg:hidden">Ξέχασες τον κωδικό;</Link>
               </div>
 
               <label className="hidden w-fit cursor-pointer items-center gap-2.5 lg:flex" style={{ fontSize: "13px", color: "#444444" }}>

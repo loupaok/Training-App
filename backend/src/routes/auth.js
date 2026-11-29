@@ -9,6 +9,8 @@ import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { optimizeUploadedImage } from '../utils/image-optimization.js';
+import { sendMail, getEmailTemplate } from '../lib/mailer.js';
+import { passwordResetEmail } from '../lib/email-templates.js';
 
 const router = express.Router();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -33,13 +35,15 @@ const profilePhotoUpload = multer({
   }
 });
 
+// Omitting maxAge makes a browser-session cookie (cleared when the browser
+// closes) instead of a persistent one — this is what "remember me" toggles.
 function cookieOptions(maxAge) {
   return {
     httpOnly: true,
     secure: isProduction,
     sameSite: 'lax',
-    maxAge,
-    path: '/'
+    path: '/',
+    ...(maxAge ? { maxAge } : {}),
   };
 }
 
@@ -52,10 +56,10 @@ function readCookie(req, name) {
     ?.slice(name.length + 1);
 }
 
-export function setAuthCookies(res, accessToken, refreshToken) {
-  res.cookie('accessToken', accessToken, cookieOptions(7 * 24 * 60 * 60 * 1000));
+export function setAuthCookies(res, accessToken, refreshToken, { persistent = true } = {}) {
+  res.cookie('accessToken', accessToken, cookieOptions(persistent ? 7 * 24 * 60 * 60 * 1000 : null));
   if (refreshToken) {
-    res.cookie('refreshToken', refreshToken, cookieOptions(30 * 24 * 60 * 60 * 1000));
+    res.cookie('refreshToken', refreshToken, cookieOptions(persistent ? 30 * 24 * 60 * 60 * 1000 : null));
   }
 }
 
@@ -148,6 +152,20 @@ export async function ensureAuthSchema(connection) {
           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
           INDEX idx_token (token),
           INDEX idx_user_id (user_id)
+        )
+      `);
+
+      await connection.query(`
+        CREATE TABLE IF NOT EXISTS password_resets (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          user_id INT NOT NULL,
+          token_hash CHAR(64) NOT NULL UNIQUE,
+          expires_at TIMESTAMP NOT NULL,
+          used_at TIMESTAMP NULL,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          INDEX idx_password_reset_user (user_id),
+          INDEX idx_password_reset_expiry (expires_at)
         )
       `);
       authSchemaReady = true;
@@ -315,7 +333,8 @@ router.post('/register', [
 
 router.post('/login', [
   body('email').isEmail(),
-  body('password').notEmpty()
+  body('password').notEmpty(),
+  body('remember').optional().isBoolean()
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -327,6 +346,9 @@ router.post('/login', [
   try {
     await ensureAuthSchema(connection);
     const { email, password } = req.body;
+    // Native apps keep their own persistent secure storage regardless of this
+    // checkbox — only the browser's cookie-based session honors "remember me".
+    const remember = isNativeClient(req) ? true : req.body.remember !== false;
 
     const [users] = await connection.query(
       `SELECT id, email, password, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions
@@ -348,16 +370,19 @@ router.post('/login', [
     }
 
     const accessToken = generateAccessToken(user);
-    const refreshToken = generateRefreshToken();
-    await connection.query(
-      'INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES (?, ?, ?)',
-      [user.id, refreshToken, new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)]
-    );
+    let refreshToken = null;
+    if (remember) {
+      refreshToken = generateRefreshToken();
+      await connection.query(
+        'INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES (?, ?, ?)',
+        [user.id, refreshToken, new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)]
+      );
+    }
 
     const onboardingCompleted = await getOnboardingCompleted(connection, user.id, user.role);
     connection.release();
 
-    setAuthCookies(res, accessToken, refreshToken);
+    setAuthCookies(res, accessToken, refreshToken, { persistent: remember });
     const responseUser = buildUserResponse(user, onboardingCompleted);
 
     res.json({
@@ -368,6 +393,124 @@ router.post('/login', [
       user: responseUser
     });
   } catch (error) {
+    connection.release();
+    console.error(error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+const FORGOT_PASSWORD_GENERIC_MESSAGE = 'Αν υπάρχει λογαριασμός με αυτό το email, θα λάβεις σύντομα email με οδηγίες επαναφοράς.';
+
+// Always responds with the same generic message whether or not the email is
+// registered — confirming/denying an account's existence here would let
+// anyone enumerate real client emails.
+router.post('/forgot-password', [
+  body('email').isEmail().withMessage('Valid email required')
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({ errors: errors.array() });
+  }
+
+  const connection = await pool.getConnection();
+  try {
+    await ensureAuthSchema(connection);
+    const { email } = req.body;
+
+    const [users] = await connection.query(
+      'SELECT id, email, full_name, first_name FROM users WHERE email = ? AND is_active = 1',
+      [email]
+    );
+
+    if (!users.length) {
+      connection.release();
+      return res.json({ message: FORGOT_PASSWORD_GENERIC_MESSAGE });
+    }
+
+    const user = users[0];
+    const token = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    await connection.query('DELETE FROM password_resets WHERE user_id = ?', [user.id]);
+    await connection.query(
+      'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 1 HOUR))',
+      [user.id, tokenHash]
+    );
+    connection.release();
+
+    const resetUrl = `${(process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')}/reset-password?token=${token}`;
+    const name = user.first_name || user.full_name || '';
+    getEmailTemplate('password_reset', { clientName: name, resetUrl })
+      .then((template) => sendMail({ to: user.email, ...(template || passwordResetEmail(name, resetUrl)) }))
+      .catch((error) => console.error('Password reset email failed', error));
+
+    res.json({ message: FORGOT_PASSWORD_GENERIC_MESSAGE });
+  } catch (error) {
+    connection.release();
+    console.error(error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// GET lets the reset page show "link expired" before the person types a new
+// password, instead of only finding out after submitting the form.
+router.get('/reset-password', async (req, res) => {
+  const token = String(req.query.token || '');
+  if (!/^[a-f0-9]{64}$/i.test(token)) {
+    return res.json({ valid: false });
+  }
+
+  const connection = await pool.getConnection();
+  try {
+    await ensureAuthSchema(connection);
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const [rows] = await connection.query(
+      'SELECT id FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > NOW() LIMIT 1',
+      [tokenHash]
+    );
+    res.json({ valid: rows.length > 0 });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ valid: false });
+  } finally {
+    connection.release();
+  }
+});
+
+router.post('/reset-password', [
+  body('token').isString().isLength({ min: 20 }).withMessage('Valid token required'),
+  body('newPassword').isLength({ min: 6 }).withMessage('New password must be at least 6 characters')
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({ errors: errors.array() });
+  }
+
+  const { token, newPassword } = req.body;
+  const connection = await pool.getConnection();
+  try {
+    await ensureAuthSchema(connection);
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const [rows] = await connection.query(
+      'SELECT id, user_id FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > NOW() LIMIT 1',
+      [tokenHash]
+    );
+    if (!rows.length) {
+      connection.release();
+      return res.status(400).json({ message: 'Ο σύνδεσμος έχει λήξει ή έχει ήδη χρησιμοποιηθεί.' });
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    await connection.beginTransaction();
+    await connection.query('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, rows[0].user_id]);
+    await connection.query('UPDATE password_resets SET used_at = NOW() WHERE id = ?', [rows[0].id]);
+    // A password reset should log out every other existing session too.
+    await connection.query('DELETE FROM refresh_tokens WHERE user_id = ?', [rows[0].user_id]);
+    await connection.commit();
+    connection.release();
+
+    res.json({ message: 'Ο κωδικός άλλαξε. Συνδέσου με τον νέο σου κωδικό.' });
+  } catch (error) {
+    await connection.rollback();
     connection.release();
     console.error(error);
     res.status(500).json({ message: 'Server error' });

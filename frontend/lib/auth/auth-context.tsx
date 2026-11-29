@@ -12,7 +12,7 @@ interface AuthContextValue {
   token: string | null;
   loading: boolean;
   authReady: boolean;
-  login: (email: string, password: string) => Promise<AuthResult>;
+  login: (email: string, password: string, remember?: boolean) => Promise<AuthResult>;
   register: (email: string, password: string, fullName: string) => Promise<AuthResult>;
   logout: () => Promise<void>;
   updateUser: (nextUser: AuthUser) => void;
@@ -160,14 +160,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [pathname, storageReady, token]);
 
-  const login = async (email: string, password: string): Promise<AuthResult> => {
+  const login = async (email: string, password: string, remember = true): Promise<AuthResult> => {
     setLoading(true);
     try {
       const response = await authFetch("/auth/login", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, remember }),
       });
 
       const data = await response.json();
