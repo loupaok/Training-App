@@ -49,13 +49,6 @@ function planLabel(planName?: string | null, durationMonths?: number | null) {
   return durationMonths ? `${base} · ${durationMonths}μ` : base;
 }
 
-const filterTabs: Array<{ key: Filter; label: string }> = [
-  { key: "pending", label: "Προς έλεγχο" },
-  { key: "flagged", label: "Με σημάνσεις" },
-  { key: "reviewed", label: "Ελέγχθηκαν" },
-  { key: "missing", label: "Δεν υποβλήθηκαν" },
-  { key: "all", label: "Όλες" },
-];
 const statusText: Record<Status, string> = { submitted: "Προς έλεγχο", reviewed: "Ελέγχθηκε", replied: "Απαντήθηκε", expired: "Δεν υποβλήθηκε" };
 const statusClass: Record<Status, string> = { submitted: "bg-accent text-accent-foreground", reviewed: "bg-muted text-muted-foreground", replied: "bg-foreground text-accent", expired: "bg-[#fdecec] text-[#b42318]" };
 const monthFormatter = new Intl.DateTimeFormat("el-GR", { month: "long", year: "numeric" });
@@ -392,9 +385,7 @@ export function MonthlyReviewsInbox() {
     </header>
 
     <div className="flex flex-wrap items-center gap-2">
-      <div className="flex flex-wrap gap-1 rounded-full bg-muted p-1">
-        {filterTabs.map((tab) => <button key={tab.key} type="button" onClick={() => setFilter(tab.key)} className={`h-8 rounded-full px-3 text-[12px] font-extrabold transition-colors ${filter === tab.key ? "bg-foreground text-background" : "text-muted-foreground"}`}>{tab.label} <span className="ml-1 opacity-70">{counts[tab.key]}</span></button>)}
-      </div>
+      {filter !== "all" && <button type="button" onClick={() => setFilter("all")} className="h-9 rounded-full px-3 text-[12px] font-extrabold text-muted-foreground hover:text-foreground">Όλες <span className="ml-1 opacity-70">{counts.all}</span></button>}
       <div className="relative min-w-[200px] flex-1 sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={query} onChange={(event) => setQuery(event.target.value)} className="h-9 rounded-full pl-9" placeholder="Αναζήτηση πελάτη" /></div>
       <Select items={[{ value: "all", label: "Όλοι οι μήνες" }, ...monthOptions()]} value={month || "all"} onValueChange={(value) => value && setMonth(value === "all" ? "" : value)}>
         <SelectTrigger className="h-9 rounded-full px-3 text-[12px] font-extrabold capitalize"><SelectValue /></SelectTrigger>
