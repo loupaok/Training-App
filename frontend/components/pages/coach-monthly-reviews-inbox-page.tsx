@@ -10,11 +10,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { UserAvatar } from "@/components/shared/user-avatar";
 import { api } from "@/lib/api/client";
+import { getInitials } from "@/lib/media";
 
 type Status = "submitted" | "reviewed" | "replied" | "expired";
 type FlagLevel = "red" | "amber";
@@ -23,6 +26,7 @@ type Satisfaction = { training: number | null; nutrition: number | null; consist
 type Summary = { weights: { first: number | null; last: number | null; delta: number | null }; updates: { completed: number; expected: number; averageScore: number | null }; workouts: { completed: number; planned: number | null } };
 type Review = {
   id: number; clientId: number; clientName: string; clientEmail: string; clientPhoto?: string | null;
+  planName?: string | null;
   cycleNo: number; periodStart: string; periodEnd: string; status: Status; dueAt: string;
   submittedAt?: string | null; reviewedAt?: string | null; coachReply?: string | null;
   flags: Flag[]; summary: Summary; satisfaction: Satisfaction;
@@ -148,7 +152,7 @@ function ReviewSheet({ detail, loading, queueMode, index, total, onClose, onMove
       <div className="sticky top-0 z-10 flex items-start gap-3 border-b bg-card px-6 py-5">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            {queueMode && total > 0 && <Badge className="h-6 rounded-full bg-foreground px-2.5 text-[11px] font-extrabold text-accent">Έλεγχος · {index + 1}/{total}</Badge>}
+            {index >= 0 && total > 0 && <Badge className="h-6 rounded-full bg-foreground px-2.5 text-[11px] font-extrabold text-accent">{queueMode ? "Έλεγχος · " : ""}{index + 1} / {total}</Badge>}
           </div>
           <h2 className="mt-1 text-[19px] font-extrabold tracking-[-.3px]">Μηνιαία ανασκόπηση{review ? ` · ${review.clientName || review.clientEmail}` : ""}</h2>
           <p className="mt-0.5 truncate text-[12px] text-muted-foreground">{review ? `${review.cycleNo}ος μήνας · υποβλήθηκε ${date(review.submittedAt)}` : ""}</p>
@@ -334,10 +338,13 @@ export function MonthlyReviewsInbox() {
         {filterTabs.map((tab) => <button key={tab.key} type="button" onClick={() => setFilter(tab.key)} className={`h-8 rounded-full px-3 text-[12px] font-extrabold transition-colors ${filter === tab.key ? "bg-foreground text-background" : "text-muted-foreground"}`}>{tab.label} <span className="ml-1 opacity-70">{counts[tab.key]}</span></button>)}
       </div>
       <div className="relative min-w-[200px] flex-1 sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={query} onChange={(event) => setQuery(event.target.value)} className="h-9 rounded-full pl-9" placeholder="Αναζήτηση πελάτη" /></div>
-      <select value={month} onChange={(event) => setMonth(event.target.value)} className="h-9 rounded-full border bg-background px-3 text-[12px] font-extrabold capitalize">
-        <option value="">Όλοι οι μήνες</option>
-        {monthOptions().map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-      </select>
+      <Select items={[{ value: "all", label: "Όλοι οι μήνες" }, ...monthOptions()]} value={month || "all"} onValueChange={(value) => value && setMonth(value === "all" ? "" : value)}>
+        <SelectTrigger className="h-9 rounded-full px-3 text-[12px] font-extrabold capitalize"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">Όλοι οι μήνες</SelectItem>
+          {monthOptions().map((option) => <SelectItem key={option.value} value={option.value} className="capitalize">{option.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
     </div>
 
     {loading ? <div className="space-y-2"><Skeleton className="h-16 w-full rounded-[20px]" /><Skeleton className="h-16 w-full rounded-[20px]" /><Skeleton className="h-16 w-full rounded-[20px]" /></div> : queue.length ? <Card className="overflow-hidden rounded-[20px] shadow-none"><CardContent className="p-0">
@@ -347,7 +354,13 @@ export function MonthlyReviewsInbox() {
       {queue.map((item) => {
         const redFlag = item.flags.some((flag) => flag.level === "red");
         return <div key={item.id} className={`grid grid-cols-1 gap-3 border-t px-5 py-4 lg:grid-cols-[minmax(160px,1.2fr)_110px_90px_minmax(140px,1fr)_130px_120px_110px_100px] lg:items-center ${item.status === "submitted" ? "bg-card" : "bg-card/60 opacity-80"} ${redFlag ? "shadow-[inset_3px_0_0_#0b0b0b]" : ""}`}>
-          <div className="flex min-w-0 items-center gap-2"><b className="truncate text-[14px]">{item.clientName || item.clientEmail}</b></div>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <UserAvatar initials={getInitials(item.clientName || item.clientEmail)} photoUrl={item.clientPhoto} size="h-8 w-8 shrink-0" />
+            <div className="min-w-0">
+              <b className="block truncate text-[14px]">{item.clientName || item.clientEmail}</b>
+              {item.planName && <small className="block truncate text-[11px] text-muted-foreground">{item.planName}</small>}
+            </div>
+          </div>
           <div className="flex flex-col"><b className="text-[13px]">{item.cycleNo}ος μήνας</b><small className="text-[11px] text-muted-foreground">{date(item.periodStart)} – {date(item.periodEnd)}</small></div>
           <span className="text-[12px] font-bold">{item.status === "expired" ? "—" : relativeOrDate(item.submittedAt)}</span>
           <FlagBadges flags={item.flags} />
