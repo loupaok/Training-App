@@ -19,24 +19,24 @@ import { UserAvatar } from "@/components/shared/user-avatar";
 import { api } from "@/lib/api/client";
 import { getInitials } from "@/lib/media";
 
-type Status = "submitted" | "reviewed" | "replied" | "expired";
+export type Status = "submitted" | "reviewed" | "replied" | "expired";
 type FlagLevel = "red" | "amber";
-type Flag = { type: string; level: FlagLevel; label: string; field: string; commentField: string };
-type Satisfaction = {
+export type Flag = { type: string; level: FlagLevel; label: string; field: string; commentField: string };
+export type Satisfaction = {
   training: number | null; nutrition: number | null; consistency: number | null; communication: number | null;
   trainingLabel?: string | null; nutritionLabel?: string | null; consistencyLabel?: string | null; communicationLabel?: string | null;
 };
-type Summary = { weights: { first: number | null; last: number | null; delta: number | null }; updates: { completed: number; expected: number; averageScore: number | null }; workouts: { completed: number; planned: number | null } };
-type Review = {
+export type Summary = { weights: { first: number | null; last: number | null; delta: number | null }; updates: { completed: number; expected: number; averageScore: number | null }; workouts: { completed: number; planned: number | null } };
+export type Review = {
   id: number; clientId: number; clientName: string; clientEmail: string; clientPhoto?: string | null;
   planName?: string | null; planDurationMonths?: number | null;
   cycleNo: number; periodStart: string; periodEnd: string; status: Status; dueAt: string;
   submittedAt?: string | null; reviewedAt?: string | null; coachReply?: string | null;
   flags: Flag[]; summary: Summary; satisfaction: Satisfaction;
 };
-type Answer = { id: string; label: string; type: string; value: unknown };
-type AnswerStep = { id: string; title: string; answers: Answer[] };
-type Detail = { review: Review & { answers: AnswerStep[] }; summary: Summary; photos: Array<{ url: string; angle: string; week_start: string }> };
+export type Answer = { id: string; label: string; type: string; value: unknown };
+export type AnswerStep = { id: string; title: string; answers: Answer[] };
+export type Detail = { review: Review & { answers: AnswerStep[] }; summary: Summary; photos: Array<{ url: string; angle: string; week_start: string }> };
 type Counts = {
   pending: number; flagged: number; reviewed: number; missing: number; all: number;
   oldestPendingSubmittedAt?: string | null; redCount: number; amberCount: number;
@@ -158,7 +158,7 @@ function buildReplyDraft(detail: Detail) {
   return lines.join("\n");
 }
 
-function ReviewSheet({ detail, loading, queueMode, index, total, onClose, onMove, onReview, onReply, onRemind }: {
+export function ReviewSheet({ detail, loading, queueMode, index, total, onClose, onMove, onReview, onReply, onRemind }: {
   detail: Detail | null; loading: boolean; queueMode: boolean; index: number; total: number;
   onClose: () => void; onMove: (direction: -1 | 1) => void;
   onReview: () => Promise<void>; onReply: (message: string) => Promise<void>; onRemind: () => Promise<void>;
