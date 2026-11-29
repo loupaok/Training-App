@@ -21,11 +21,39 @@ interface CoachSidebarProps {
 
 type MenuSettingsResponse = { items: string[] };
 
+// A saved custom order predates any nav item added since — naively appending
+// those at the very end would bury a brand-new item (e.g. a new sibling added
+// right after Updates) at the bottom of the whole sidebar. Instead, each
+// missing key is slotted in next to its nearest default-order neighbor that's
+// still present, so it shows up roughly where it would in a fresh menu.
 function orderSections(items: string[]): CoachNavSection[] {
   const sectionsByKey = new Map(coachNavSections.map((section) => [section.key, section]));
-  const ordered = items.map((key) => sectionsByKey.get(key)).filter((section): section is CoachNavSection => Boolean(section));
-  const included = new Set(ordered.map((section) => section.key));
-  return [...ordered, ...coachNavSections.filter((section) => !included.has(section.key))];
+  const defaultKeys = coachNavSections.map((section) => section.key);
+  const savedSet = new Set(items);
+  const inserted = new Set<string>();
+  const result: CoachNavSection[] = [];
+
+  const insertKey = (key: string) => {
+    if (inserted.has(key)) return;
+    const section = sectionsByKey.get(key);
+    if (!section) return;
+    result.push(section);
+    inserted.add(key);
+  };
+
+  let defaultIndex = 0;
+  for (const key of items) {
+    if (!sectionsByKey.has(key)) continue;
+    const keyDefaultIndex = defaultKeys.indexOf(key);
+    for (let i = defaultIndex; i < keyDefaultIndex; i++) {
+      if (!savedSet.has(defaultKeys[i])) insertKey(defaultKeys[i]);
+    }
+    insertKey(key);
+    defaultIndex = Math.max(defaultIndex, keyDefaultIndex + 1);
+  }
+  for (let i = defaultIndex; i < defaultKeys.length; i++) insertKey(defaultKeys[i]);
+
+  return result;
 }
 
 export function CoachSidebar({ user, logout, collapsed, onToggle }: CoachSidebarProps) {
