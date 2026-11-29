@@ -389,7 +389,7 @@ export function MonthlyReviewsInbox() {
       <div className="relative min-w-[200px] flex-1 sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={query} onChange={(event) => setQuery(event.target.value)} className="h-9 rounded-full pl-9" placeholder="Αναζήτηση πελάτη" /></div>
       <Select items={[{ value: "all", label: "Όλοι οι μήνες" }, ...monthOptions()]} value={month || "all"} onValueChange={(value) => value && setMonth(value === "all" ? "" : value)}>
         <SelectTrigger className="h-9 rounded-full px-3 text-[12px] font-extrabold capitalize"><SelectValue /></SelectTrigger>
-        <SelectContent>
+        <SelectContent className="w-56">
           <SelectItem value="all">Όλοι οι μήνες</SelectItem>
           {monthOptions().map((option) => <SelectItem key={option.value} value={option.value} className="capitalize">{option.label}</SelectItem>)}
         </SelectContent>
