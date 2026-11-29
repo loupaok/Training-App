@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, ChevronDown, ClipboardList, CreditCard, Info, Mail, RefreshCw, UserCheck } from "lucide-react";
+import { Bell, ChevronDown, ClipboardList, CreditCard, FileText, Info, Mail, RefreshCw, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { CoachShell } from "@/components/shell/coach-shell";
@@ -21,7 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/lib/auth/auth-context";
 import { api } from "@/lib/api/client";
 
-type CronKey = "update_reminder" | "subscription_expiry" | "subscription_status";
+type CronKey = "update_reminder" | "subscription_expiry" | "subscription_status" | "monthly_review";
 type CronSetting = { jobKey: CronKey; jobName: string; description: string; hour: number; minute: number; isActive: boolean; lastRun: string | null };
 type TemplateKey = "update_reminder" | "registration" | "subscription_expiry" | "update_notification";
 type EmailTemplate = { key: TemplateKey; name: string; subject: string; body: string; variables: string[] };
@@ -31,6 +31,7 @@ const cronPresentation = {
   update_reminder: { Icon: Bell, iconClass: "bg-blue-500/10 text-blue-600" },
   subscription_expiry: { Icon: CreditCard, iconClass: "bg-amber-500/10 text-amber-600" },
   subscription_status: { Icon: RefreshCw, iconClass: "bg-green-500/10 text-green-600" },
+  monthly_review: { Icon: FileText, iconClass: "bg-lime-500/15 text-lime-800 dark:text-lime-300" },
 } as const;
 const templatePresentation = {
   update_reminder: { Icon: Bell, iconClass: "text-blue-600", variables: ["{{clientName}}", "{{submitUrl}}"] },

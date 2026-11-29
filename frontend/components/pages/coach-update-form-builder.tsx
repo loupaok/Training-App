@@ -96,7 +96,10 @@ const reorder = <T,>(list: T[], from: number, to: number) => {
   return next;
 };
 
-export function CoachUpdateFormBuilder() {
+export function CoachUpdateFormBuilder({ kind = "weekly" }: { kind?: "weekly" | "monthly" }) {
+  const endpoint = kind === "monthly" ? "/updates/monthly-review-builder" : "/updates/builder";
+  const formTitle = kind === "monthly" ? "Ερωτηματολόγιο μηνιαίας ανασκόπησης" : "Ερωτηματολόγιο Update";
+  const formDescription = kind === "monthly" ? "Οι αλλαγές εμφανίζονται στην επόμενη μηνιαία ανασκόπηση του πελάτη." : "Οι αλλαγές εμφανίζονται στο επόμενο update του πελάτη.";
   const [draft, setDraft] = useState<Draft | null>(null);
   const [tab, setTab] = useState("questions");
   const [selected, setSelected] = useState("");
@@ -107,7 +110,7 @@ export function CoachUpdateFormBuilder() {
   const lastSavedDefinition = useRef("");
   useEffect(() => {
     api
-      .get<Draft>("/updates/builder/draft")
+      .get<Draft>(`${endpoint}/draft`)
       .then((data) => {
         lastSavedDefinition.current = JSON.stringify(data.definition);
         setDraft(data);
@@ -128,7 +131,7 @@ export function CoachUpdateFormBuilder() {
     const timer = window.setTimeout(() => {
       if (serialized === lastSavedDefinition.current) return;
       api
-        .put<Draft>("/updates/builder/draft", { definition: draft.definition })
+        .put<Draft>(`${endpoint}/draft`, { definition: draft.definition })
         .then(() => {
           lastSavedDefinition.current = serialized;
           setStatus("Αποθηκεύτηκε ως πρόχειρο.");
@@ -138,7 +141,7 @@ export function CoachUpdateFormBuilder() {
         );
     }, 700);
     return () => clearTimeout(timer);
-  }, [draft?.definition]);
+  }, [draft?.definition, endpoint]);
   if (!draft)
     return (
       <Card className="rounded-[20px]">
@@ -161,9 +164,9 @@ export function CoachUpdateFormBuilder() {
   const save = async () => {
     try {
       setStatus("Αποθήκευση…");
-      await api.put<Draft>("/updates/builder/draft", { definition: form });
+      await api.put<Draft>(`${endpoint}/draft`, { definition: form });
       lastSavedDefinition.current = JSON.stringify(form);
-      const published = await api.post<Draft>("/updates/builder/publish");
+      const published = await api.post<Draft>(`${endpoint}/publish`);
       setDraft(published);
       setStatus("Οι αλλαγές αποθηκεύτηκαν και εφαρμόστηκαν στους πελάτες.");
     } catch (e) {
@@ -176,14 +179,14 @@ export function CoachUpdateFormBuilder() {
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-[26px] font-extrabold tracking-[-.5px]">
-              Ερωτηματολόγιο Update
+              {formTitle}
             </h1>
             <span className="rounded-full border border-border bg-card px-3 py-1 text-xs font-bold">
               {form.steps.flatMap((s) => s.questions).length} ενεργές ερωτήσεις
             </span>
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
-            Οι αλλαγές εμφανίζονται στο επόμενο update του πελάτη.
+            {formDescription}
           </p>
         </div>
         <div className="flex gap-2">
@@ -212,12 +215,12 @@ export function CoachUpdateFormBuilder() {
         >
           Ερωτήσεις
         </TabsTrigger>
-        <TabsTrigger
+        {kind === "weekly" && <TabsTrigger
           value="score"
           className="h-10 rounded-[10px] px-4 font-extrabold data-[state=active]:bg-foreground data-[state=active]:text-background"
         >
           Σκορ & μηνύματα
-        </TabsTrigger>
+        </TabsTrigger>}
         <TabsTrigger
           value="settings"
           className="h-10 rounded-[10px] px-4 font-extrabold data-[state=active]:bg-foreground data-[state=active]:text-background"
@@ -233,6 +236,7 @@ export function CoachUpdateFormBuilder() {
             selected={step.id}
             setSelected={setSelected}
             change={change}
+            lockedFirstStep={kind === "monthly"}
           />
           <Questions
             step={step}
@@ -240,6 +244,7 @@ export function CoachUpdateFormBuilder() {
             expanded={expanded}
             setExpanded={setExpanded}
             change={changeStep}
+            locked={kind === "monthly" && step.id === "cycle_progress"}
           />
           <Preview
             form={form}
@@ -249,9 +254,9 @@ export function CoachUpdateFormBuilder() {
           />
         </div>
       </TabsContent>
-      <TabsContent value="score" className="mt-0">
+      {kind === "weekly" && <TabsContent value="score" className="mt-0">
         <Score form={form} change={change} />
-      </TabsContent>
+      </TabsContent>}
       <TabsContent value="settings" className="mt-0">
         <SettingsWithPoints form={form} change={change} />
       </TabsContent>
@@ -272,11 +277,13 @@ function Steps({
   selected,
   setSelected,
   change,
+  lockedFirstStep,
 }: {
   form: FormDefinition;
   selected: string;
   setSelected: (id: string) => void;
   change: (fn: (data: FormDefinition) => FormDefinition) => void;
+  lockedFirstStep?: boolean;
 }) {
   return (
     <aside className="space-y-4 xl:sticky xl:top-5 xl:self-start">
@@ -323,6 +330,7 @@ function Steps({
                     <Input
                       className="h-8 min-w-0 text-xs font-bold"
                       value={step.title}
+                      disabled={Boolean(lockedFirstStep && index === 0)}
                       onChange={(e) =>
                         change((d) => ({
                           ...d,
@@ -337,7 +345,7 @@ function Steps({
                       size="icon"
                       variant="ghost"
                       className="h-8 w-8"
-                      disabled={!index}
+                      disabled={!index || Boolean(lockedFirstStep && index === 1)}
                       onClick={() =>
                         change((d) => ({
                           ...d,
@@ -351,7 +359,7 @@ function Steps({
                       size="icon"
                       variant="ghost"
                       className="h-8 w-8"
-                      disabled={index === form.steps.length - 1}
+                      disabled={index === form.steps.length - 1 || Boolean(lockedFirstStep && index === 0)}
                       onClick={() =>
                         change((d) => ({
                           ...d,
@@ -365,7 +373,7 @@ function Steps({
                       size="icon"
                       variant="ghost"
                       className="h-8 w-8 text-destructive"
-                      disabled={form.steps.length === 1}
+                      disabled={form.steps.length === 1 || Boolean(lockedFirstStep && index === 0)}
                       onClick={() => {
                         change((d) => ({
                           ...d,
@@ -413,12 +421,14 @@ function Questions({
   expanded,
   setExpanded,
   change,
+  locked = false,
 }: {
   step: Step;
   all: Question[];
   expanded: string;
   setExpanded: (id: string) => void;
   change: (step: Step) => void;
+  locked?: boolean;
 }) {
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropId, setDropId] = useState<string | null>(null);
@@ -446,7 +456,7 @@ function Questions({
               Οι εξαρτώμενες ερωτήσεις έχουν εσοχή.
             </p>
           </div>
-          <Select
+          {!locked && <Select
             items={Object.entries(labels).map(([value, label]) => ({ value, label }))}
             value={null}
             onValueChange={(v) => v && add(v as QuestionType)}
@@ -462,9 +472,10 @@ function Questions({
                 </SelectItem>
               ))}
             </SelectContent>
-          </Select>
+          </Select>}
         </div>
-        <div className="mt-5 space-y-3">
+        {locked && <div className="mt-5 rounded-[14px] bg-muted/60 p-4 text-sm text-muted-foreground">Αυτό είναι σταθερό βήμα με το αυτόματο snapshot του κύκλου. Δεν δέχεται ερωτήσεις ή αλλαγή σειράς.</div>}
+        {!locked && <div className="mt-5 space-y-3">
           {step.questions.map((question, index) => (
             <QuestionCard
               key={question.id}
@@ -511,7 +522,7 @@ function Questions({
               Δεν υπάρχουν ερωτήσεις σε αυτό το βήμα.
             </div>
           )}
-        </div>
+        </div>}
       </CardContent>
     </Card>
   );

@@ -5,7 +5,7 @@ import fs from 'fs';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
 import { authorizeRole } from '../middleware/auth.js';
-import { notifyCoaches } from './clients.js';
+import { notifyCoaches, notifyUser } from './clients.js';
 import { getEmailTemplate, sendMail } from '../lib/mailer.js';
 import { updateNotificationEmail } from '../lib/email-templates.js';
 import { registerWeeklyUpdatePhotos } from './media.js';
@@ -221,6 +221,19 @@ function parseJsonValue(value, fallback = {}) {
   try { return typeof value === 'string' ? JSON.parse(value) : value; } catch { return fallback; }
 }
 
+function normalizeMonthlyReviewDefinition(definition) {
+  if (!definition || definition.kind !== 'monthly') return definition;
+  const steps = Array.isArray(definition.steps) ? definition.steps : [];
+  const snapshot = steps.find((step) => step?.id === 'cycle_progress') || { id: 'cycle_progress', icon: 'trending-up' };
+  return {
+    ...definition,
+    steps: [
+      { ...snapshot, id: 'cycle_progress', title: 'Η πρόοδός σου', questions: [] },
+      ...steps.filter((step) => step?.id !== 'cycle_progress'),
+    ],
+  };
+}
+
 function monthlyReviewSummary(updates, workoutCount) {
   const submitted = updates.map((row) => ({ ...row, answers: parseJsonValue(row.answers) }));
   const weights = submitted
@@ -263,9 +276,13 @@ function validateFormDefinition(definition, { publish = false } = {}) {
     if (question?.showIf && !ids.has(question.showIf.questionId)) errors[`question.${question.id}.showIf`] = 'Η συνθήκη αναφέρεται σε ανύπαρκτη ερώτηση.';
   }
   if (publish) {
-    const tiers = [...(definition.scoreTiers || [])].sort((a, b) => Number(a.min) - Number(b.min));
-    if (!tiers.length || Number(tiers[0]?.min) !== 0 || Number(tiers.at(-1)?.max) !== 100) errors.scoreTiers = 'Τα ranges του σκορ πρέπει να καλύπτουν 0–100.';
-    if (tiers.some((tier, index) => !String(tier.title || '').trim() || !String(tier.message || '').trim() || Number(tier.min) > Number(tier.max) || (index && Number(tier.min) !== Number(tiers[index - 1].max) + 1))) errors.scoreTiers = 'Τα ranges του σκορ έχουν κενά ή επικαλύψεις.';
+    // Monthly reviews have no automatic score. Their empty scoreTiers array is
+    // intentional, unlike the weekly Update where score ranges are mandatory.
+    if (definition.kind !== 'monthly') {
+      const tiers = [...(definition.scoreTiers || [])].sort((a, b) => Number(a.min) - Number(b.min));
+      if (!tiers.length || Number(tiers[0]?.min) !== 0 || Number(tiers.at(-1)?.max) !== 100) errors.scoreTiers = 'Τα ranges του σκορ πρέπει να καλύπτουν 0–100.';
+      if (tiers.some((tier, index) => !String(tier.title || '').trim() || !String(tier.message || '').trim() || Number(tier.min) > Number(tier.max) || (index && Number(tier.min) !== Number(tiers[index - 1].max) + 1))) errors.scoreTiers = 'Τα ranges του σκορ έχουν κενά ή επικαλύψεις.';
+    }
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(definition.settings?.deadlineTime || ''))) errors.deadlineTime = 'Βάλε έγκυρη ώρα προθεσμίας.';
     if (!Array.isArray(definition.settings?.allowedDays) || definition.settings.allowedDays.some((day) => !Number.isInteger(day) || day < 1 || day > 6)) errors.allowedDays = 'Επίλεξε ημέρες Δευτέρα έως Σάββατο.';
   }
@@ -280,6 +297,20 @@ async function getOrCreateUpdateDraft(connection) {
   const [created] = await connection.query(
     "INSERT INTO update_forms (kind, version, status, definition) VALUES ('weekly', ?, 'draft', ?)",
     [Number(source.version || 0) + 1, JSON.stringify(parseFormDefinition(source.definition) || defaultUpdateForm)],
+  );
+  const [rows] = await connection.query('SELECT * FROM update_forms WHERE id = ?', [created.insertId]);
+  return rows[0];
+}
+
+async function getOrCreateMonthlyReviewDraft(connection) {
+  await ensureMonthlyReviewSchema(connection);
+  const [drafts] = await connection.query("SELECT * FROM update_forms WHERE kind = 'monthly' AND status = 'draft' LIMIT 1");
+  if (drafts[0]) return drafts[0];
+  const [publishedRows] = await connection.query("SELECT * FROM update_forms WHERE kind = 'monthly' AND status = 'published' ORDER BY version DESC LIMIT 1");
+  const source = publishedRows[0] || { version: 0, definition: defaultMonthlyReviewForm };
+  const [created] = await connection.query(
+    "INSERT INTO update_forms (kind, version, status, definition) VALUES ('monthly', ?, 'draft', ?)",
+    [Number(source.version || 0) + 1, JSON.stringify(parseFormDefinition(source.definition) || defaultMonthlyReviewForm)],
   );
   const [rows] = await connection.query('SELECT * FROM update_forms WHERE id = ?', [created.insertId]);
   return rows[0];
@@ -1222,6 +1253,52 @@ router.post('/builder/publish', authorizeRole(['coach', 'admin']), async (req, r
   } finally { connection?.release(); }
 });
 
+router.get('/monthly-review-builder/draft', authorizeRole(['coach', 'admin']), async (req, res) => {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    const draft = await getOrCreateMonthlyReviewDraft(connection);
+    res.json({ id: draft.id, version: draft.version, definition: parseFormDefinition(draft.definition) || defaultMonthlyReviewForm });
+  } catch (error) {
+    console.error('Monthly review builder load failed:', error);
+    res.status(500).json({ message: 'Δεν φορτώθηκε το ερωτηματολόγιο της μηνιαίας ανασκόπησης.' });
+  } finally { connection?.release(); }
+});
+
+router.put('/monthly-review-builder/draft', authorizeRole(['coach', 'admin']), async (req, res) => {
+  let connection;
+  try {
+    const definition = normalizeMonthlyReviewDefinition(req.body?.definition);
+    const errors = validateFormDefinition(definition);
+    if (Object.keys(errors).length) return res.status(400).json({ message: 'Μη έγκυρο πρόχειρο.', errors });
+    connection = await pool.getConnection();
+    const draft = await getOrCreateMonthlyReviewDraft(connection);
+    await connection.query('UPDATE update_forms SET definition = ? WHERE id = ?', [JSON.stringify(definition), draft.id]);
+    res.json({ id: draft.id, version: draft.version, definition });
+  } catch (error) {
+    console.error('Monthly review builder save failed:', error);
+    res.status(500).json({ message: 'Δεν αποθηκεύτηκε το πρόχειρο.' });
+  } finally { connection?.release(); }
+});
+
+router.post('/monthly-review-builder/publish', authorizeRole(['coach', 'admin']), async (req, res) => {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    const draft = await getOrCreateMonthlyReviewDraft(connection);
+    const definition = normalizeMonthlyReviewDefinition(parseFormDefinition(draft.definition) || defaultMonthlyReviewForm);
+    const errors = validateFormDefinition(definition, { publish: true });
+    if (Object.keys(errors).length) return res.status(400).json({ message: 'Διόρθωσε τα πεδία πριν τη δημοσίευση.', errors });
+    await connection.query('UPDATE update_forms SET definition = ? WHERE id = ?', [JSON.stringify(definition), draft.id]);
+    await connection.query("UPDATE update_forms SET status = 'published', published_at = NOW(), published_by = ? WHERE id = ?", [req.user.id, draft.id]);
+    await connection.query("UPDATE monthly_reviews SET form_version_id = ? WHERE status IN ('open', 'draft')", [draft.id]);
+    res.json({ id: draft.id, version: draft.version, definition, publishedAt: new Date().toISOString() });
+  } catch (error) {
+    console.error('Monthly review builder publish failed:', error);
+    res.status(500).json({ message: 'Δεν δημοσιεύτηκε το ερωτηματολόγιο.' });
+  } finally { connection?.release(); }
+});
+
 // Monthly reviews deliberately use the same versioned FormDefinition and
 // validation helpers as weekly updates. Only their lifecycle and cycle
 // snapshot are different.
@@ -1271,6 +1348,7 @@ router.get('/monthly-review', authorizeRole(['client']), async (req, res) => {
         periodEnd: review.period_end,
         dueAt: review.due_at,
         submittedAt: review.submitted_at,
+        coachReply: review.coach_reply,
         answers: parseJsonValue(review.answers),
         autoSnapshot: parseJsonValue(review.auto_snapshot),
       },
@@ -1341,7 +1419,7 @@ router.post('/monthly-review/:reviewId/submit', authorizeRole(['client']), async
       await notifyCoaches(connection, {
         clientId: req.user.id, type: 'monthly_review_submitted', title: 'Νέα μηνιαία ανασκόπηση',
         body: `${client?.full_name || client?.email || 'Πελάτης'} υπέβαλε τη μηνιαία ανασκόπησή του.`,
-        linkUrl: `/coach/updates?monthlyReview=${reviewId}`,
+        linkUrl: `/coach/monthly-reviews?reviewId=${reviewId}`,
       });
     } catch (notificationError) { console.error('Monthly review coach notification failed:', notificationError); }
     res.status(201).json({ submittedAt: new Date().toISOString() });
@@ -1797,6 +1875,126 @@ async function attachAnswersAndFiles(connection, updates) {
     };
   });
 }
+
+function monthlyReviewAnswers(form, answers) {
+  return (form?.steps || []).map((step) => ({
+    id: step.id,
+    title: step.title,
+    answers: (step.questions || [])
+      .filter((question) => question.showToCoach && isVisible(question, answers) && answers[question.id] !== undefined)
+      .map((question) => ({ id: question.id, label: question.label, type: question.type, value: answers[question.id] })),
+  })).filter((step) => step.answers.length > 0);
+}
+
+router.get('/monthly-reviews', authorizeRole(['coach', 'admin', 'moderator']), async (req, res) => {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await ensureMonthlyReviewSchema(connection);
+    const [rows] = await connection.query(
+      `SELECT review.id, review.client_id, review.cycle_no, review.period_start, review.period_end,
+              review.status, review.due_at, review.submitted_at, review.reviewed_at, review.coach_reply,
+              user.full_name AS client_name, user.email AS client_email, user.profile_photo AS client_photo
+       FROM monthly_reviews review INNER JOIN users user ON user.id = review.client_id
+       ORDER BY CASE review.status WHEN 'submitted' THEN 0 WHEN 'draft' THEN 1 WHEN 'open' THEN 2 WHEN 'reviewed' THEN 3 ELSE 4 END,
+                review.submitted_at DESC, review.period_end DESC`,
+    );
+    res.json(rows.map((row) => ({
+      id: row.id, clientId: row.client_id, cycleNo: row.cycle_no, periodStart: row.period_start, periodEnd: row.period_end,
+      status: row.status, dueAt: row.due_at, submittedAt: row.submitted_at, reviewedAt: row.reviewed_at,
+      coachReply: row.coach_reply, clientName: row.client_name, clientEmail: row.client_email, clientPhoto: row.client_photo,
+    })));
+  } catch (error) {
+    console.error('Monthly review list failed:', error);
+    res.status(500).json({ message: 'Δεν φορτώθηκαν οι μηνιαίες ανασκοπήσεις.' });
+  } finally { connection?.release(); }
+});
+
+router.get('/monthly-reviews/:reviewId', authorizeRole(['coach', 'admin', 'moderator']), async (req, res) => {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await ensureMonthlyReviewSchema(connection);
+    const [[review]] = await connection.query(
+      `SELECT review.*, form.definition, user.full_name AS client_name, user.email AS client_email, user.profile_photo AS client_photo
+       FROM monthly_reviews review
+       INNER JOIN update_forms form ON form.id = review.form_version_id
+       INNER JOIN users user ON user.id = review.client_id
+       WHERE review.id = ? LIMIT 1`,
+      [req.params.reviewId],
+    );
+    if (!review) return res.status(404).json({ message: 'Η μηνιαία ανασκόπηση δεν βρέθηκε.' });
+    const [updates] = await connection.query(
+      `SELECT id, week_start, answers, score FROM weekly_updates
+       WHERE client_id = ? AND status = 'submitted' AND week_start BETWEEN ? AND ? ORDER BY week_start ASC`,
+      [review.client_id, review.period_start, review.period_end],
+    );
+    let workoutCount = 0;
+    try {
+      const [[workouts]] = await connection.query(
+        `SELECT COUNT(*) AS total FROM workout_logs WHERE client_id = ? AND completed_at IS NOT NULL AND DATE(completed_at) BETWEEN ? AND ?`,
+        [review.client_id, review.period_start, review.period_end],
+      );
+      workoutCount = Number(workouts?.total || 0);
+    } catch { /* Workout history is optional for older data. */ }
+    let photos = [];
+    try {
+      const [rows] = await connection.query(
+        `SELECT file.file_url AS url, file.angle, update_row.week_start
+         FROM weekly_update_files file INNER JOIN weekly_updates update_row ON update_row.id = file.update_id
+         WHERE update_row.client_id = ? AND update_row.status = 'submitted' AND update_row.week_start BETWEEN ? AND ? AND file.file_type = 'photo'
+         ORDER BY update_row.week_start ASC, file.id ASC`,
+        [review.client_id, review.period_start, review.period_end],
+      );
+      photos = rows;
+    } catch { /* Files are optional for older data. */ }
+    const form = parseFormDefinition(review.definition);
+    const answers = parseJsonValue(review.answers);
+    res.json({
+      review: {
+        id: review.id, clientId: review.client_id, clientName: review.client_name, clientEmail: review.client_email, clientPhoto: review.client_photo,
+        cycleNo: review.cycle_no, periodStart: review.period_start, periodEnd: review.period_end, status: review.status,
+        dueAt: review.due_at, submittedAt: review.submitted_at, reviewedAt: review.reviewed_at, coachReply: review.coach_reply,
+        answers: monthlyReviewAnswers(form, answers),
+      },
+      summary: monthlyReviewSummary(updates, workoutCount),
+      photos,
+    });
+  } catch (error) {
+    console.error('Monthly review detail failed:', error);
+    res.status(500).json({ message: 'Δεν φορτώθηκε η μηνιαία ανασκόπηση.' });
+  } finally { connection?.release(); }
+});
+
+router.put('/monthly-reviews/:reviewId/review', authorizeRole(['coach', 'admin', 'moderator']), async (req, res) => {
+  let connection;
+  try {
+    const reply = String(req.body?.coachReply || '').trim().slice(0, 5000);
+    connection = await pool.getConnection();
+    await ensureMonthlyReviewSchema(connection);
+    const [[review]] = await connection.query('SELECT id, client_id FROM monthly_reviews WHERE id = ? LIMIT 1', [req.params.reviewId]);
+    if (!review) return res.status(404).json({ message: 'Η μηνιαία ανασκόπηση δεν βρέθηκε.' });
+    await connection.query(
+      `UPDATE monthly_reviews SET coach_reply = ?, status = 'reviewed', reviewed_at = NOW() WHERE id = ?`,
+      [reply || null, review.id],
+    );
+    await logActivity(connection, {
+      clientId: review.client_id, category: 'update', type: 'monthly_review.reviewed', actor: 'coach', actorUserId: req.user.id,
+      title: 'Αξιολογήθηκε μηνιαία ανασκόπηση', status: 'done', ref: { kind: 'update', id: review.id },
+    });
+    try {
+      await notifyUser(connection, review.client_id, {
+        type: 'monthly_review_reviewed', title: 'Ο coach αξιολόγησε τη μηνιαία ανασκόπηση',
+        body: reply ? 'Υπάρχει νέα απάντηση από τον coach σου.' : 'Η μηνιαία ανασκόπησή σου αξιολογήθηκε.',
+        linkUrl: '/client/monthly-review',
+      });
+    } catch (notificationError) { console.error('Monthly review client notification failed:', notificationError); }
+    res.json({ status: 'reviewed', coachReply: reply || null, reviewedAt: new Date().toISOString() });
+  } catch (error) {
+    console.error('Monthly review review failed:', error);
+    res.status(500).json({ message: 'Δεν αποθηκεύτηκε η αξιολόγηση.' });
+  } finally { connection?.release(); }
+});
 
 router.get('/stats', authorizeRole(['coach', 'admin', 'moderator']), async (req, res) => {
   try {

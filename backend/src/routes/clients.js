@@ -3042,6 +3042,311 @@ router.put('/:id/questionnaire-answers', authorizeRole(['coach', 'admin', 'moder
   }
 });
 
+// GET /:id/progress?range=4w|3m|all
+// A single, read-only progress projection. The coach UI intentionally reads
+// every widget from this response so registration, weekly updates and workout
+// history cannot drift into separate versions of the client's progress.
+router.get('/:id/progress', authorizeRole(['coach', 'admin', 'moderator']), async (req, res) => {
+  const connection = await pool.getConnection();
+  try {
+    const clientId = Number(req.params.id);
+    const range = ['4w', '3m', 'all'].includes(String(req.query.range)) ? String(req.query.range) : '4w';
+    const access = await canAccessClientActivity(connection, req.user, clientId);
+    if (!access.allowed) return res.status(access.status).json({ message: access.message });
+
+    await ensureOnboardingSchema(connection);
+    const { ensureWeeklyUpdateSchema } = await import('./weekly-updates.js');
+    const { ensureWorkoutSchema } = await import('./client.js');
+    await ensureWeeklyUpdateSchema(connection);
+    await ensureWorkoutSchema(connection);
+    await registerWeeklyUpdatePhotos(connection, clientId);
+    await registerClientIntakePhotos(connection, clientId);
+
+    const json = (value, fallback = {}) => {
+      if (value === null || value === undefined || value === '') return fallback;
+      if (typeof value === 'object') return value;
+      try { return JSON.parse(value); } catch { return fallback; }
+    };
+    const number = (value) => {
+      if (value === null || value === undefined || value === '') return null;
+      const parsed = Number(String(value).replace(',', '.'));
+      return Number.isFinite(parsed) ? parsed : null;
+    };
+    const dateOnly = (value) => {
+      if (!value) return null;
+      if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) return value.slice(0, 10);
+      const parsed = new Date(value);
+      return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
+    };
+    const addDays = (iso, days) => {
+      const parsed = new Date(`${iso}T12:00:00Z`);
+      parsed.setUTCDate(parsed.getUTCDate() + days);
+      return parsed.toISOString().slice(0, 10);
+    };
+    const mondayFor = (iso) => {
+      const parsed = new Date(`${iso}T12:00:00Z`);
+      const day = parsed.getUTCDay() || 7;
+      parsed.setUTCDate(parsed.getUTCDate() - day + 1);
+      return parsed.toISOString().slice(0, 10);
+    };
+    const normalize = (value) => String(value || '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('el-GR');
+    const angle = (value) => {
+      const raw = String(value || '').toLowerCase();
+      if (raw.includes('front') || raw.includes('μπροσ')) return 'front';
+      if (raw.includes('side') || raw.includes('πλαι')) return 'side';
+      if (raw.includes('back') || raw.includes('πισω')) return 'back';
+      return 'other';
+    };
+
+    const [[profile]] = await connection.query(
+      `SELECT u.created_at, c.weight_kg, c.target_weight_kg
+       FROM users u
+       LEFT JOIN clients c ON c.user_id = u.id
+       WHERE u.id = ? LIMIT 1`,
+      [clientId]
+    );
+    const [[onboarding]] = await connection.query(
+      'SELECT weight_kg, update_day, completed_at, created_at FROM client_onboarding WHERE client_id = ? LIMIT 1',
+      [clientId]
+    );
+    const [[schedule]] = await connection.query(
+      'SELECT frequency, day_of_week FROM update_schedule WHERE client_id = ? LIMIT 1',
+      [clientId]
+    );
+    const registration = await getRegistrationBodyFallback(connection, clientId);
+    const registrationDate = dateOnly(onboarding?.completed_at || onboarding?.created_at || profile?.created_at) || dateOnly(new Date());
+    const today = dateOnly(new Date());
+    const currentMonday = mondayFor(today);
+    const rangeStart = range === '4w'
+      ? addDays(currentMonday, -21)
+      : range === '3m'
+        ? addMonths(new Date(`${today}T12:00:00Z`), -3)
+        : registrationDate;
+    const startDate = dateOnly(rangeStart) || registrationDate;
+    const scheduledDay = Math.min(6, Math.max(1, Number(schedule?.day_of_week ?? onboarding?.update_day ?? 1)));
+
+    const [updateRows] = await connection.query(
+      `SELECT wu.id, wu.week_start, wu.submitted_at, wu.answers, wu.auto_snapshot,
+              wu.form_id, wu.score, wu.weekly_score, wu.score_tier_title, wu.on_time,
+              form.definition AS form_definition
+       FROM weekly_updates wu
+       LEFT JOIN update_forms form ON form.id = wu.form_id
+       WHERE wu.client_id = ? AND wu.status = 'submitted'
+       ORDER BY wu.week_start ASC, wu.submitted_at ASC`,
+      [clientId]
+    );
+    const updateIds = updateRows.map((row) => row.id);
+    const [weeklyFiles] = updateIds.length
+      ? await connection.query(
+        `SELECT id, update_id, file_url, angle, created_at
+         FROM weekly_update_files WHERE update_id IN (?) AND file_type = 'photo'
+         ORDER BY created_at ASC`,
+        [updateIds]
+      )
+      : [[]];
+    const photosByUpdate = new Map();
+    for (const file of weeklyFiles) {
+      const files = photosByUpdate.get(file.update_id) || [];
+      files.push(file);
+      photosByUpdate.set(file.update_id, files);
+    }
+
+    const valueFor = (answers, definition, ids, labelTerms = []) => {
+      for (const id of ids) if (answers[id] !== undefined && answers[id] !== null && answers[id] !== '') return answers[id];
+      for (const step of definition?.steps || []) {
+        for (const question of step.questions || []) {
+          const label = normalize(`${question.label || ''} ${question.shortLabel || ''}`);
+          if (labelTerms.some((term) => label.includes(term)) && answers[question.id] !== undefined) return answers[question.id];
+        }
+      }
+      return null;
+    };
+    const textFor = (answers, definition) => {
+      for (const step of definition?.steps || []) {
+        for (const question of step.questions || []) {
+          const value = answers[question.id];
+          if (question.type === 'text' && typeof value === 'string' && value.trim()) return value.trim();
+          if (question.type === 'chips' && value?.text && typeof value.text === 'string') return value.text.trim();
+        }
+      }
+      return null;
+    };
+
+    const submittedByMonday = new Map();
+    const measurementsByKey = { waist: [], chest: [], hips: [], arm: [], bodyFat: [] };
+    for (const row of updateRows) {
+      const answers = json(row.answers, {});
+      const definition = json(row.form_definition, {});
+      const weight = number(valueFor(answers, definition, ['weight_kg', 'weight'], ['βαρ']));
+      const ratings = {
+        diet: number(valueFor(answers, definition, ['diet_score', 'nutrition_score'], ['συνεπης', 'διατροφ'])),
+        training: number(valueFor(answers, definition, ['training_score'], ['προπονησ'])),
+        sleep: number(valueFor(answers, definition, ['sleep_quality', 'sleep_score'], ['υπν'])),
+        recovery: number(valueFor(answers, definition, ['recovery'], ['αποκαταστ'])),
+      };
+      const updatePhotos = (photosByUpdate.get(row.id) || []).map((file) => ({
+        id: file.id,
+        url: file.file_url,
+        angle: angle(file.angle),
+        date: dateOnly(row.submitted_at) || dateOnly(row.week_start),
+        weight,
+        source: 'update',
+        updateId: row.id,
+      }));
+      const weekStart = dateOnly(row.week_start) || mondayFor(dateOnly(row.submitted_at));
+      submittedByMonday.set(weekStart, {
+        updateId: row.id,
+        submittedAt: row.submitted_at,
+        weight,
+        score: number(row.score ?? row.weekly_score),
+        ratings,
+        photos: updatePhotos,
+        note: textFor(answers, definition),
+        onTime: row.on_time === null || row.on_time === undefined ? null : Boolean(row.on_time),
+      });
+      const measurementSources = [
+        ['waist', ['waist_cm'], ['μεση']],
+        ['chest', ['chest_cm'], ['στηθ']],
+        ['hips', ['hips_cm'], ['γοφ']],
+        ['arm', ['arm_cm', 'arms_cm'], ['μπρατ']],
+        ['bodyFat', ['body_fat_pct', 'body_fat'], ['λιποσ', 'λιπους']],
+      ];
+      for (const [key, ids, labels] of measurementSources) {
+        const value = number(valueFor(answers, definition, ids, labels));
+        if (value !== null) measurementsByKey[key].push({ date: dateOnly(row.submitted_at), value });
+      }
+    }
+
+    const [initialRows] = await connection.query(
+      `SELECT id, submitted_at, weight_kg, body_fat_pct, waist_cm, hips_cm, chest_cm
+       FROM progress_updates WHERE client_id = ? ORDER BY submitted_at ASC, id ASC LIMIT 1`,
+      [clientId]
+    );
+    const initialProgress = initialRows[0] || null;
+    const [initialProgressPhotos] = initialProgress
+      ? await connection.query(
+        'SELECT id, photo_url, angle, created_at FROM progress_photos WHERE progress_update_id = ? ORDER BY created_at ASC',
+        [initialProgress.id]
+      )
+      : [[]];
+    let intakeFiles = [];
+    try {
+      [intakeFiles] = await connection.query(
+        `SELECT id, file_url, angle, created_at FROM client_intake_files
+         WHERE client_id = ? AND file_type = 'photo' ORDER BY created_at ASC`,
+        [clientId]
+      );
+    } catch (error) {
+      if (error.code !== 'ER_NO_SUCH_TABLE') throw error;
+    }
+    const registrationWeight = number(initialProgress?.weight_kg) ?? number(onboarding?.weight_kg) ?? number(profile?.weight_kg) ?? registration.weightKg;
+    const registrationPhotos = [...initialProgressPhotos, ...intakeFiles].map((file) => ({
+      id: `registration-${file.id}`,
+      url: file.photo_url || file.file_url,
+      angle: angle(file.angle),
+      date: registrationDate,
+      weight: registrationWeight,
+      source: 'registration',
+      updateId: null,
+    }));
+    for (const [key, column] of [['waist', 'waist_cm'], ['chest', 'chest_cm'], ['hips', 'hips_cm'], ['bodyFat', 'body_fat_pct']]) {
+      const value = number(initialProgress?.[column]);
+      if (value !== null) measurementsByKey[key].unshift({ date: registrationDate, value, registration: true });
+    }
+
+    const weeks = [{
+      date: registrationDate,
+      status: 'reg',
+      weight: registrationWeight,
+      score: null,
+      ratings: {},
+      photos: registrationPhotos,
+      note: null,
+      updateId: null,
+      submittedAt: initialProgress?.submitted_at || onboarding?.completed_at || null,
+    }];
+    const firstDueMonday = mondayFor(startDate > registrationDate ? startDate : registrationDate);
+    for (let weekStart = firstDueMonday; weekStart <= currentMonday; weekStart = addDays(weekStart, 7)) {
+      const dueDate = addDays(weekStart, scheduledDay - 1);
+      const submitted = submittedByMonday.get(weekStart);
+      if (submitted) {
+        const submittedDate = dateOnly(submitted.submittedAt);
+        const isLate = submitted.onTime === false || (submitted.onTime === null && submittedDate > dueDate);
+        weeks.push({ date: dueDate, status: isLate ? 'late' : 'on', ...submitted });
+      } else if (dueDate < today) {
+        weeks.push({ date: dueDate, status: 'miss', weight: null, score: null, ratings: {}, photos: [], note: null, updateId: null, submittedAt: null });
+      }
+    }
+    // Keep any submitted update whose historical date predates the selected
+    // schedule/registration record instead of silently dropping real history.
+    for (const [weekStart, submitted] of submittedByMonday) {
+      const dueDate = addDays(weekStart, scheduledDay - 1);
+      if (dueDate >= startDate && !weeks.some((week) => week.updateId === submitted.updateId)) {
+        weeks.push({ date: dueDate, status: submitted.onTime === false ? 'late' : 'on', ...submitted });
+      }
+    }
+    weeks.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+
+    const visibleWeeks = weeks.filter((week) => week.status === 'reg' || week.date >= startDate);
+    const allPhotos = visibleWeeks.flatMap((week) => week.photos || []);
+    const [workoutRows] = await connection.query(
+      `SELECT wl.id, wl.completed_at, ws.exercise_name, ws.weight_kg, ws.reps_completed
+       FROM workout_logs wl
+       LEFT JOIN workout_set_logs ws ON ws.workout_log_id = wl.id
+       WHERE wl.client_id = ? AND wl.completed_at IS NOT NULL AND DATE(wl.completed_at) >= ?
+       ORDER BY wl.completed_at ASC, ws.weight_kg ASC`,
+      [clientId, startDate]
+    );
+    const completedWorkoutIds = new Set(workoutRows.map((row) => row.id));
+    const recordsByExercise = new Map();
+    for (const row of workoutRows) {
+      if (!row.exercise_name || number(row.weight_kg) === null) continue;
+      const key = row.exercise_name;
+      const current = recordsByExercise.get(key);
+      const candidate = { exercise: key, weightKg: number(row.weight_kg), reps: number(row.reps_completed), date: dateOnly(row.completed_at) };
+      if (!current || candidate.weightKg > current.weightKg || (candidate.weightKg === current.weightKg && (candidate.reps || 0) > (current.reps || 0))) {
+        recordsByExercise.set(key, candidate);
+      }
+    }
+    const prs = [...recordsByExercise.values()].sort((a, b) => b.weightKg - a.weightKg).slice(0, 12);
+    const labels = {
+      waist: ['Μέση', 'cm'], chest: ['Στήθος', 'cm'], hips: ['Γοφοί', 'cm'], arm: ['Μπράτσο', 'cm'], bodyFat: ['Λίπος', '%'],
+    };
+    const measurements = Object.entries(labels).map(([key, [label, unit]]) => {
+      const values = measurementsByKey[key].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      const initial = values[0]?.value ?? null;
+      const current = values[values.length - 1]?.value ?? null;
+      return { key, label, unit, initial, current, delta: initial !== null && current !== null ? Number((current - initial).toFixed(1)) : null };
+    });
+    const expectedUpdates = visibleWeeks.filter((week) => week.status !== 'reg').length;
+    const submittedUpdates = visibleWeeks.filter((week) => week.status === 'on' || week.status === 'late').length;
+    const periodDays = Math.max(1, Math.ceil((new Date(`${today}T12:00:00Z`) - new Date(`${startDate}T12:00:00Z`)) / 86400000) + 1);
+    const latestUpdate = [...visibleWeeks].reverse().find((week) => week.status === 'on' || week.status === 'late') || null;
+
+    res.json({
+      range,
+      weeks: visibleWeeks,
+      measurements,
+      photos: allPhotos,
+      prs,
+      stats: {
+        targetWeight: number(profile?.target_weight_kg),
+        completedWorkouts: completedWorkoutIds.size,
+        averageWorkoutsPerWeek: Number((completedWorkoutIds.size / (periodDays / 7)).toFixed(1)),
+        expectedUpdates,
+        submittedUpdates,
+        latestUpdate,
+      },
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ message: 'Server error' });
+  } finally {
+    connection.release();
+  }
+});
+
 router.get('/:id/weekly-updates', authorizeRole(['coach', 'admin', 'moderator']), async (req, res) => {
   const connection = await pool.getConnection();
   try {

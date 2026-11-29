@@ -49,6 +49,7 @@ const defaultMenuItems = [
   'dashboard',
   'clients',
   'updates',
+  'monthly-reviews',
   'exercises',
   'templates',
   'foods',
@@ -105,7 +106,10 @@ export async function ensureSettingsSchema(connection) {
 
   await connection.query(
     `INSERT IGNORE INTO cron_settings (job_key, job_name, description, hour, minute)
-     VALUES ?`,
+     VALUES ?
+     ON DUPLICATE KEY UPDATE
+       job_name = VALUES(job_name),
+       description = VALUES(description)`,
     [cronSeeds]
   );
   await connection.query(

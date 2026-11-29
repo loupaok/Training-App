@@ -123,6 +123,9 @@ type PaymentData = { subscription: { planName?: string | null; price?: number | 
 
 type PointsData = { totalPoints: number; usedPoints: number; availablePoints: number }
 type PointsSettings = { euro_per_points: number; min_points_redeem: number; is_active: boolean | number }
+type MonthlyReviewDashboardData = {
+  review: { status: "open" | "draft" | "submitted" | "reviewed"; periodStart: string; periodEnd: string; dueAt: string }
+}
 
 function calculateWeeklyScore(questions: Question[], answers: Record<number, string | string[]>) {
   const ratings = new Map(questions.map((question) => [question.standardKey, Number(answers[question.id])]))
@@ -433,6 +436,30 @@ function ShoppingListSheet({ plan, open, onOpenChange }: { plan: NutritionPlanPr
   </Sheet>
 }
 
+function MonthlyReviewDashboardCard() {
+  const [review, setReview] = useState<MonthlyReviewDashboardData | null>(null)
+
+  useEffect(() => {
+    api.get<MonthlyReviewDashboardData>("/updates/monthly-review")
+      .then((response) => setReview(response))
+      .catch(() => setReview(null))
+  }, [])
+
+  if (!review || !["open", "draft"].includes(review.review.status)) return null
+  const due = formatDate(review.review.dueAt)
+  const isDraft = review.review.status === "draft"
+
+  return <Card variant="action" className="relative overflow-hidden rounded-[20px] border-accent">
+    <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+      <div className="flex min-w-0 gap-3.5">
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[13px] bg-foreground text-accent"><FileText className="h-5 w-5" /></span>
+        <div className="min-w-0"><Badge className="h-6 bg-foreground px-2 text-[10px] font-extrabold uppercase tracking-[.8px] text-accent">Μηνιαία ανασκόπηση</Badge><h2 className="mt-2 text-lg font-extrabold">Η εικόνα του κύκλου σου</h2><p className="mt-1 text-sm leading-5 text-muted-foreground">{isDraft ? "Έχεις αποθηκευμένο πρόχειρο. Συνέχισε από εκεί που σταμάτησες." : "Απάντησε σε λίγα λεπτά για να οργανώσουμε σωστά τον επόμενο κύκλο."} · έως {due}</p></div>
+      </div>
+      <Button asChild variant="lime" className="h-11 shrink-0 rounded-full px-5 font-extrabold"><Link href="/client/monthly-review">{isDraft ? "Συνέχισε" : "Ξεκίνα"}<ArrowRight className="ml-2 h-4 w-4" /></Link></Button>
+    </CardContent>
+  </Card>
+}
+
 function ClientHomeOverviewNext({ dashboard, trainingPlan, nutritionPlan, workoutHistory, activeWorkout, onOpenUpdate }: { dashboard: DashboardData | null; trainingPlan: TrainingPlan; nutritionPlan: NutritionPlanPreview; workoutHistory: WorkoutLog[]; activeWorkout: ActiveWorkout; onOpenUpdate: () => void }) {
   const [shoppingOpen, setShoppingOpen] = useState(false)
   const client = dashboard?.client
@@ -476,6 +503,7 @@ function ClientHomeOverviewNext({ dashboard, trainingPlan, nutritionPlan, workou
   return <div className="relative space-y-5 [&>section>aside>[data-slot=card]:first-child]:hidden lg:[&>section>aside>[data-slot=card]:first-child]:block">
     {client?.birthdayToday && <Alert className="relative overflow-hidden rounded-2xl border-0 bg-black px-[18px] py-4"><span aria-hidden="true" className="pointer-events-none absolute right-[70px] -top-4 h-[110px] w-3.5 -skew-x-[18deg] bg-accent" /><div className="relative flex items-center gap-3.5"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-accent"><Gift className="h-[19px] w-[19px] text-black" /></span><div><AlertTitle className="text-base font-extrabold text-white">Χρόνια πολλά, {client.firstName}!</AlertTitle><AlertDescription className="mt-0.5 text-[13px] text-neutral-300">Σου ευχόμαστε μια δυνατή νέα χρονιά — από όλο το SP Team.</AlertDescription></div></div></Alert>}
     {subscriptionExpired && <div className="grid gap-5 lg:grid-cols-3"><div className="space-y-5 lg:col-span-2"><ExpiredSubscriptionBanner endDate={subscriptionDisplayEndDate(client)} /><PausedPrograms /></div><PointsWidget /></div>}
+    {!subscriptionExpired && <MonthlyReviewDashboardCard />}
     {!subscriptionExpired && <div className="lg:hidden"><SubscriptionStateCard client={client} /></div>}
     {!subscriptionExpired && <section className="grid gap-5 lg:grid-cols-3"><div className="space-y-5 lg:col-span-2">{updateReady ? <Card variant="action" className="min-h-[238px]"><CardContent className="grid items-center gap-6 p-7 sm:grid-cols-[minmax(0,1fr)_9.5rem]"><div><Badge className="h-7 bg-black px-2.5 text-[11px] font-extrabold uppercase tracking-[1px] text-accent">Σήμερα · εκκρεμεί</Badge><h2 className="mt-3 text-2xl font-extrabold tracking-[-0.4px]">Ώρα για το εβδομαδιαίο σου update</h2><p className="mt-2 text-sm leading-[1.55] text-muted-foreground">Σε 3 λεπτά: βάρος, φωτογραφίες και πώς πήγε η εβδομάδα — για να προσαρμόσει ο coach το πλάνο σου.</p><Button variant="lime" onClick={onOpenUpdate} className="mt-4 h-[46px] px-[22px]">Συμπλήρωσε update <ArrowRight className="ml-2 h-4 w-4" /></Button></div></CardContent></Card> : <Card className="rounded-[18px]"><CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:gap-5 sm:px-5"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-black text-accent"><CheckCircle2 className="h-3.5 w-3.5" strokeWidth={4} /></span><div className="shrink-0"><p className="text-[15px] font-extrabold">Εβδομαδιαίο update</p><p className="text-xs text-muted-foreground">{dashboard?.alreadySubmittedThisWeek ? `Στάλθηκε ${formatDate(dashboard?.lastUpdate?.submittedAt)}` : "Δεν εκκρεμεί update"}</p></div><div className="min-w-0 flex-1 px-0 sm:px-2"><div className="mb-1.5 flex justify-between gap-3 text-xs text-muted-foreground"><span><strong className="text-[13px] text-foreground">{daysToNextUpdate} ημέρες</strong> για το επόμενο</span><span>{formatDate(dashboard?.nextUpdateDate)}</span></div><div className="flex gap-1">{Array.from({ length: 7 }, (_, index) => <span key={index} className={`h-1.5 flex-1 rounded-[3px] ${index < completedUpdateDays ? "bg-accent" : "bg-[#ececea]"}`} />)}</div></div><Button asChild variant="outline" size="sm" className="h-[38px] shrink-0 px-4"><Link href="/client-progress">Δες το τελευταίο</Link></Button></CardContent></Card>}
       <div className="grid gap-5 md:grid-cols-2"><Card variant="dark" className="min-h-[270px]"><CardContent className="flex h-full flex-col gap-3 p-[22px]"><div className="flex items-center justify-between gap-3"><p className="text-xs font-bold uppercase tracking-[1px] text-neutral-400">Επόμενη προπόνηση</p><Badge className="bg-[#1f1f1f] text-xs font-bold text-white">Ημέρα {displayedDayNumber} <span className="text-neutral-400">/ {daysCount || "–"}</span></Badge></div><h2 className="text-[19px] font-extrabold leading-[1.2] text-white">{displayedWorkout?.name || displayedWorkout?.title || "Δεν υπάρχει διαθέσιμη προπόνηση"}</h2>{daysCount > 0 && <div className="space-y-1.5"><div className="flex gap-1">{Array.from({ length: daysCount }, (_, index) => <span key={index} className={`h-1.5 flex-1 rounded-[3px] ${index + 1 === displayedDayNumber ? "bg-white" : completedDayNumbers.has(index + 1) ? "bg-accent" : "bg-[#2a2a2a]"}`} />)}</div><p className="text-[11px] text-neutral-400">Εβδομάδα {programWeek} · {completedDayNumbers.size} από {daysCount}{lastWorkout ? ` · τελευταία: Ημέρα ${lastWorkout.day_number}, ${formatDate(lastWorkout.completed_at)}` : ""}</p></div>}<div className="flex flex-wrap gap-2"><Badge className="bg-[#1f1f1f] text-xs font-semibold text-white">{displayedWorkout?.exercises.length || 0} ασκήσεις</Badge><Badge className="bg-[#1f1f1f] text-xs font-semibold text-white">{workoutSets} sets</Badge><Badge className="bg-[#1f1f1f] text-xs font-semibold text-white">~{workoutMinutes}′</Badge></div><Button asChild variant="lime" className="mt-auto h-11 w-full"><Link href="/client-program"><Play className="mr-2 h-[13px] w-[13px] fill-current" />{activeForPlan ? "Συνέχισε" : allDaysCompleted ? "Ολοκλήρωσες την εβδομάδα" : "Ξεκίνα προπόνηση"}</Link></Button></CardContent></Card>

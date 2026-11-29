@@ -21,6 +21,7 @@ import {
   LayoutGrid,
   HelpCircle,
   ClipboardList,
+  ClipboardCheck,
   Clock,
   Menu,
   Target,
@@ -53,6 +54,7 @@ export const coachNavSections: CoachNavSection[] = [
   { key: "dashboard", label: "Dashboard", path: "/dashboard", icon: LayoutDashboard },
   { key: "clients", label: "Πελάτες", path: "/clients", icon: Users },
   { key: "updates", label: "Updates", path: "/coach/updates", icon: ClipboardList },
+  { key: "monthly-reviews", label: "Μηνιαίες ανασκοπήσεις", path: "/coach/monthly-reviews", icon: ClipboardCheck },
   { key: "messages", label: "Μηνύματα", path: "/coach/messages", icon: MessageCircleMore },
   { key: "exercises", label: "Βιβλιοθήκη Ασκήσεων", path: "/exercises", icon: Dumbbell },
   {
@@ -80,6 +82,7 @@ export const coachNavSections: CoachNavSection[] = [
       { key: "pricing-plans", label: "Πλάνα & Τιμές", path: "/coach/pricing", icon: Tag },
       { key: "questionnaire", label: "Ερωτηματολόγιο Εγγραφής", path: "/coach/questionnaire", icon: HelpCircle },
       { key: "update-questionnaire", label: "Ερωτηματολόγιο Update", path: "/coach/update-questionnaire", icon: ClipboardList },
+      { key: "monthly-review-questionnaire", label: "Μηνιαία ανασκόπηση", path: "/coach/monthly-review-questionnaire", icon: ClipboardCheck },
       { key: "branding", label: "Branding", path: "/coach/branding", icon: Palette },
       { key: "automations", label: "Emails & Αυτοματισμοί", path: "/coach/automations", icon: Clock },
       { key: "menu", label: "Μενού", path: "/coach/menu", icon: Menu },
