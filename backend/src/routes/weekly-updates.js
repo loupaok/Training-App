@@ -2281,7 +2281,7 @@ router.get('/', authorizeRole(['coach', 'admin', 'moderator']), async (req, res)
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
     const offset = (page - 1) * limit;
 
-    const filters = [];
+    const filters = ["w.status = 'submitted'"];
     const values = [];
     if (req.query.clientId) {
       filters.push('w.client_id = ?');
@@ -2293,7 +2293,7 @@ router.get('/', authorizeRole(['coach', 'admin', 'moderator']), async (req, res)
     if (req.query.scoreBelow === '60') {
       filters.push('COALESCE(w.score, w.weekly_score) < 60');
     }
-    const whereClause = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+    const whereClause = `WHERE ${filters.join(' AND ')}`;
 
     const [[{ total }]] = await connection.query(`SELECT COUNT(*) AS total FROM weekly_updates w ${whereClause}`, values);
     const [rows] = await connection.query(
