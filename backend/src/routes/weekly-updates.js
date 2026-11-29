@@ -5,7 +5,7 @@ import fs from 'fs';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
 import { authorizeRole } from '../middleware/auth.js';
-import { notifyCoaches, notifyUser } from './clients.js';
+import { notifyCoaches, notifyUser, ensureMessagesSchema } from './clients.js';
 import { getEmailTemplate, sendMail } from '../lib/mailer.js';
 import { updateNotificationEmail } from '../lib/email-templates.js';
 import { registerWeeklyUpdatePhotos } from './media.js';
@@ -2177,11 +2177,19 @@ router.post('/monthly-reviews/:reviewId/reply', authorizeRole(['coach', 'admin',
       clientId: review.client_id, category: 'update', type: 'monthly_review.replied', actor: 'coach', actorUserId: req.user.id,
       title: 'Στάλθηκε πλάνο επόμενου κύκλου', status: 'done', ref: { kind: 'update', id: review.id },
     });
+    // The coach's reply is delivered as a real message, same as the normal
+    // Μηνύματα thread — not a separate monthly-review-only notice — so the
+    // client actually receives and reads it where every other message is.
+    await ensureMessagesSchema(connection);
+    await connection.query(
+      `INSERT INTO messages (client_id, coach_id, sender_role, body) VALUES (?, ?, 'coach', ?)`,
+      [review.client_id, req.user.id, message],
+    );
     try {
+      const [[coachRow]] = await connection.query('SELECT full_name FROM users WHERE id = ?', [req.user.id]);
       await notifyUser(connection, review.client_id, {
-        type: 'monthly_review_reviewed', title: 'Ο coach απάντησε στη μηνιαία ανασκόπηση',
-        body: 'Υπάρχει νέα απάντηση από τον coach σου.',
-        linkUrl: '/client/monthly-review',
+        type: 'coach_message', title: `Μήνυμα από τον/την ${coachRow?.full_name || 'coach'}`,
+        body: message, linkUrl: '/client-messages',
       });
     } catch (notificationError) { console.error('Monthly review reply notification failed:', notificationError); }
     res.json({ status: 'replied', coachReply: message, reviewedAt: new Date().toISOString() });

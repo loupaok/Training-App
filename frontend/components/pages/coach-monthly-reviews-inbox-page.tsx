@@ -100,6 +100,17 @@ function findAnswer(detail: Detail | null, id: string): Answer | undefined {
   return undefined;
 }
 
+function buildReplyDraft(detail: Detail) {
+  const priority = findAnswer(detail, "next_cycle_priority")?.value;
+  const goalChanged = findAnswer(detail, "goal_unchanged")?.value === false;
+  const newGoal = goalChanged ? findAnswer(detail, "new_goal")?.value : null;
+  const lines: string[] = [];
+  if (priority) lines.push(`Προτεραιότητα επόμενου κύκλου: ${answerText(priority)}`);
+  if (newGoal) lines.push(`Νέος στόχος: ${answerText(newGoal)}`);
+  lines.push("", "Τι αλλάζει στο πλάνο:", "");
+  return lines.join("\n");
+}
+
 function ReviewSheet({ detail, loading, queueMode, index, total, onClose, onMove, onReview, onReply, onRemind }: {
   detail: Detail | null; loading: boolean; queueMode: boolean; index: number; total: number;
   onClose: () => void; onMove: (direction: -1 | 1) => void;
@@ -107,7 +118,7 @@ function ReviewSheet({ detail, loading, queueMode, index, total, onClose, onMove
 }) {
   const [reply, setReply] = useState(""); const [saving, setSaving] = useState<"review" | "reply" | null>(null);
   const replyRef = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => setReply(detail?.review.coachReply || ""), [detail?.review.id, detail?.review.coachReply]);
+  useEffect(() => setReply(detail ? detail.review.coachReply || buildReplyDraft(detail) : ""), [detail?.review.id, detail?.review.coachReply]);
 
   useEffect(() => {
     if (!detail) return;
@@ -210,6 +221,7 @@ function ReviewSheet({ detail, loading, queueMode, index, total, onClose, onMove
         <section>
           <p className="mb-2 text-[11px] font-extrabold tracking-[.8px] text-muted-foreground">ΑΠΑΝΤΗΣΗ COACH</p>
           <Textarea ref={replyRef} value={reply} onChange={(event) => setReply(event.target.value)} placeholder="Τι αλλάζει στον επόμενο κύκλο;" className="min-h-28 rounded-[14px]" />
+          <p className="mt-1.5 text-[11px] text-muted-foreground">Στέλνεται στον πελάτη ως μήνυμα, στα Μηνύματά του.</p>
         </section>
       </div>}
 

@@ -755,7 +755,7 @@ async function ensureClientSoftDeleteColumns(connection) {
   }
 }
 
-async function ensureMessagesSchema(connection) {
+export async function ensureMessagesSchema(connection) {
   await connection.query(`
     CREATE TABLE IF NOT EXISTS messages (
       id INT AUTO_INCREMENT PRIMARY KEY,
