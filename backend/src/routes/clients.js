@@ -196,7 +196,7 @@ async function getSelectedSubscriptionPlan(connection, slug) {
 
 const paymentFrontendUrl = () => (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
 
-async function finalizeOnlinePayment(paymentId, providerReference) {
+export async function finalizeOnlinePayment(paymentId, providerReference) {
   const connection = await pool.getConnection();
   try {
     await ensureNotificationsSchema(connection);
@@ -206,7 +206,7 @@ async function finalizeOnlinePayment(paymentId, providerReference) {
     await connection.beginTransaction();
 
     const [payments] = await connection.query(
-      `SELECT p.id, p.client_id, p.subscription_id, p.status, p.method, p.package_id, p.duration_months, p.price_cents, p.package_name_snapshot, s.plan_type, s.plan_id
+      `SELECT p.id, p.client_id, p.subscription_id, p.status, p.method, p.package_id, p.duration_months, p.price_cents, p.package_name_snapshot, p.link_token, s.plan_type, s.plan_id
        FROM payments p
        LEFT JOIN subscriptions s ON s.id = p.subscription_id
        WHERE p.id = ? FOR UPDATE`,
@@ -229,24 +229,31 @@ async function finalizeOnlinePayment(paymentId, providerReference) {
     );
 
     if (payment.subscription_id) {
-      const monthsByPlanType = { monthly: 1, quarterly: 3, semi_annual: 6, annual: 12, custom: 1 };
-      const months = Number(payment.duration_months) || monthsByPlanType[payment.plan_type] || 1;
-      const [currentSubscriptions] = await connection.query(
-        `SELECT end_date FROM subscriptions
-         WHERE client_id = ? AND id <> ? AND status IN ('active', 'expiring_soon')
-           AND start_date <= CURDATE() AND end_date >= CURDATE()
-         ORDER BY end_date DESC LIMIT 1`,
-        [payment.client_id, payment.subscription_id]
-      );
-      const currentEndDate = currentSubscriptions[0]?.end_date || null;
-      await connection.query(
-        `UPDATE subscriptions
-         SET start_date = CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END,
-             end_date = DATE_ADD(CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END, INTERVAL ? MONTH),
-             status = 'active'
-         WHERE id = ?`,
-        [currentEndDate, currentEndDate, currentEndDate, currentEndDate, months, payment.subscription_id]
-      );
+      if (payment.link_token) {
+        // A coach-sent payment link already carries its final, coach-chosen
+        // start/end dates (shown to them before they ever paid) — just
+        // activate it as-is rather than recompute against "now".
+        await connection.query("UPDATE subscriptions SET status = 'active' WHERE id = ?", [payment.subscription_id]);
+      } else {
+        const monthsByPlanType = { monthly: 1, quarterly: 3, semi_annual: 6, annual: 12, custom: 1 };
+        const months = Number(payment.duration_months) || monthsByPlanType[payment.plan_type] || 1;
+        const [currentSubscriptions] = await connection.query(
+          `SELECT end_date FROM subscriptions
+           WHERE client_id = ? AND id <> ? AND status IN ('active', 'expiring_soon')
+             AND start_date <= CURDATE() AND end_date >= CURDATE()
+           ORDER BY end_date DESC LIMIT 1`,
+          [payment.client_id, payment.subscription_id]
+        );
+        const currentEndDate = currentSubscriptions[0]?.end_date || null;
+        await connection.query(
+          `UPDATE subscriptions
+           SET start_date = CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END,
+               end_date = DATE_ADD(CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END, INTERVAL ? MONTH),
+               status = 'active'
+           WHERE id = ?`,
+          [currentEndDate, currentEndDate, currentEndDate, currentEndDate, months, payment.subscription_id]
+        );
+      }
     }
 
     await connection.query(

@@ -8,6 +8,7 @@ import authRoutes from './routes/auth.js';
 import userRoutes from './routes/users.js';
 import coachRoutes from './routes/coaches.js';
 import clientRoutes, { handleStripeWebhook } from './routes/clients.js';
+import payRoutes from './routes/pay.js';
 import adminRoutes from './routes/admin.js';
 import subscriptionRoutes from './routes/subscriptions.js';
 import progressRoutes from './routes/progress.js';
@@ -204,6 +205,7 @@ app.use('/api/my/nutrition', authenticateToken, clientNutritionCycleRoutes);
 // No blanket auth here — GET / is public (pricing page), everything else is
 // gated per-route inside pricingPlans.js with authenticateToken + authorizeRole.
 app.use('/api/pricing-plans', pricingPlanRoutes);
+app.use('/api/pay', payRoutes);
 app.use('/api/manual-notifications', authenticateToken, manualNotificationRoutes);
 app.use('/api/templates', authenticateToken, templateRoutes);
 app.use('/api/foods', authenticateToken, foodRoutes);
