@@ -118,33 +118,34 @@ function Metric({ label, value, lime }: { label: string; value: string | number;
   return <div className={`rounded-[12px] p-2.5 ${lime ? "bg-accent text-accent-foreground" : "bg-muted"}`}><p className={`text-[10px] font-bold ${lime ? "text-black/70" : "text-muted-foreground"}`}>{label}</p><b className="mt-0.5 block text-[16px]">{value}</b></div>;
 }
 
-function StatCards({ counts }: { counts: Counts }) {
+function StatCards({ counts, filter, onSelect }: { counts: Counts; filter: Filter; onSelect: (filter: Filter) => void }) {
+  const cardClass = "rounded-[18px] border bg-card px-4 py-3.5 text-left transition-transform active:scale-[.97] hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--sp-lime-glow)]";
   return <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-    <div className="rounded-[18px] bg-foreground px-4 py-3.5">
+    <button type="button" onClick={() => onSelect("pending")} className={`rounded-[18px] bg-foreground px-4 py-3.5 text-left transition-transform active:scale-[.97] ${filter === "pending" ? "ring-2 ring-accent" : ""}`}>
       <p className="text-[11px] font-bold text-background/55">Προς έλεγχο</p>
       <p className="mt-0.5 text-[26px] font-black italic leading-tight tracking-tight text-accent">{counts.pending}</p>
       <p className="mt-0.5 truncate text-[11px] text-background/70">{counts.oldestPendingSubmittedAt ? `η παλαιότερη από ${date(counts.oldestPendingSubmittedAt)}` : "—"}</p>
-    </div>
-    <div className="rounded-[18px] border border-[#f3c4c0] bg-card px-4 py-3.5">
+    </button>
+    <button type="button" onClick={() => onSelect("flagged")} className={`${cardClass} border-[#f3c4c0] ${filter === "flagged" ? "ring-2 ring-[#b42318]" : ""}`}>
       <p className="text-[11px] font-bold text-muted-foreground">Με κόκκινη σημάνση</p>
       <p className="mt-0.5 text-[26px] font-black italic leading-tight tracking-tight text-[#b42318]">{counts.redCount}</p>
       <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{counts.topRedFlag ? `${counts.topRedFlag.clientName} · ${counts.topRedFlag.label}` : "—"}</p>
-    </div>
-    <div className="rounded-[18px] border bg-card px-4 py-3.5">
+    </button>
+    <button type="button" onClick={() => onSelect("flagged")} className={`${cardClass} ${filter === "flagged" ? "ring-2 ring-[#8a5a00]" : ""}`}>
       <p className="text-[11px] font-bold text-muted-foreground">Με κίτρινη σημάνση</p>
       <p className="mt-0.5 text-[26px] font-black italic leading-tight tracking-tight">{counts.amberCount}</p>
       <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{counts.amberCategories.length ? counts.amberCategories.join(" · ") : "—"}</p>
-    </div>
-    <div className="rounded-[18px] border bg-card px-4 py-3.5">
+    </button>
+    <button type="button" onClick={() => onSelect("missing")} className={`${cardClass} ${filter === "missing" ? "ring-2 ring-foreground" : ""}`}>
       <p className="text-[11px] font-bold text-muted-foreground">Δεν υποβλήθηκαν</p>
       <p className="mt-0.5 text-[26px] font-black italic leading-tight tracking-tight">{counts.missing}</p>
       <p className="mt-0.5 text-[11px] text-muted-foreground">έληξε η προθεσμία</p>
-    </div>
-    <div className="rounded-[18px] border bg-card px-4 py-3.5">
+    </button>
+    <button type="button" onClick={() => onSelect("reviewed")} className={`${cardClass} ${filter === "reviewed" ? "ring-2 ring-foreground" : ""}`}>
       <p className="text-[11px] font-bold text-muted-foreground">Ελέγχθηκαν</p>
       <p className="mt-0.5 text-[26px] font-black italic leading-tight tracking-tight">{counts.reviewed}</p>
       <p className="mt-0.5 text-[11px] text-muted-foreground">σύνολο</p>
-    </div>
+    </button>
   </div>;
 }
 
@@ -390,8 +391,6 @@ export function MonthlyReviewsInbox() {
       <Button className="h-11 rounded-full bg-accent px-5 font-extrabold text-accent-foreground" disabled={!counts.pending} onClick={() => { const first = queue.find((item) => item.status === "submitted"); if (first) open(first, true); else setFilter("pending"); }}><ClipboardCheck className="mr-2 h-4 w-4" />Ξεκίνα έλεγχο{counts.pending > 0 ? ` · ${counts.pending}` : ""}</Button>
     </header>
 
-    <StatCards counts={counts} />
-
     <div className="flex flex-wrap items-center gap-2">
       <div className="flex flex-wrap gap-1 rounded-full bg-muted p-1">
         {filterTabs.map((tab) => <button key={tab.key} type="button" onClick={() => setFilter(tab.key)} className={`h-8 rounded-full px-3 text-[12px] font-extrabold transition-colors ${filter === tab.key ? "bg-foreground text-background" : "text-muted-foreground"}`}>{tab.label} <span className="ml-1 opacity-70">{counts[tab.key]}</span></button>)}
@@ -405,6 +404,8 @@ export function MonthlyReviewsInbox() {
         </SelectContent>
       </Select>
     </div>
+
+    <StatCards counts={counts} filter={filter} onSelect={setFilter} />
 
     {loading ? <div className="space-y-2"><Skeleton className="h-16 w-full rounded-[20px]" /><Skeleton className="h-16 w-full rounded-[20px]" /><Skeleton className="h-16 w-full rounded-[20px]" /></div> : queue.length ? <Card className="overflow-hidden rounded-[20px] shadow-none"><CardContent className="p-0">
       <div className="hidden grid-cols-[minmax(160px,1.2fr)_110px_90px_minmax(140px,1fr)_130px_120px_110px_100px] gap-3 bg-muted px-5 py-3 text-[10px] font-extrabold tracking-[.6px] text-muted-foreground lg:grid">
