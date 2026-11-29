@@ -38,6 +38,7 @@ function visibleSections(user: AuthUser | null): CoachNavSection[] {
 export function CoachBottomNav({ user }: { user: AuthUser | null }) {
   const pathname = usePathname();
   const [unreadUpdates, setUnreadUpdates] = useState(0);
+  const [pendingMonthlyReviews, setPendingMonthlyReviews] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(0);
   const items = useMemo(() => visibleSections(user), [user]);
   const primaryItems = items.filter((item) => primaryKeys.has(item.key)).slice(0, 4);
@@ -46,8 +47,10 @@ export function CoachBottomNav({ user }: { user: AuthUser | null }) {
 
   useEffect(() => {
     const loadUpdates = () => api.get<{ totalUnread: number }>("/updates/stats").then((data) => setUnreadUpdates(Number(data.totalUnread || 0))).catch(() => {});
+    const loadMonthlyReviewCounts = () => api.get<{ pending: number }>("/updates/monthly-reviews/counts").then((data) => setPendingMonthlyReviews(Number(data.pending || 0))).catch(() => {});
     void loadUpdates();
-    const interval = window.setInterval(loadUpdates, 15000);
+    void loadMonthlyReviewCounts();
+    const interval = window.setInterval(() => { void loadUpdates(); void loadMonthlyReviewCounts(); }, 15000);
     window.addEventListener("coach-updates-read", loadUpdates);
     return () => {
       window.clearInterval(interval);
@@ -67,7 +70,7 @@ export function CoachBottomNav({ user }: { user: AuthUser | null }) {
     return () => window.clearInterval(interval);
   }, [user?.permissions, user?.role]);
 
-  const unreadFor = (key: string) => key === "updates" ? unreadUpdates : key === "messages" ? unreadMessages : 0;
+  const unreadFor = (key: string) => key === "updates" ? unreadUpdates + pendingMonthlyReviews : key === "messages" ? unreadMessages : 0;
 
   return (
     <nav aria-label="Κύρια πλοήγηση" className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2 supports-backdrop-filter:backdrop-blur lg:hidden">

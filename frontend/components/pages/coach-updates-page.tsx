@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Check, CheckCircle2, ClipboardList, FileText, ImageIcon, Search, Star, Weight } from "lucide-react";
 import { CoachShell } from "@/components/shell/coach-shell";
+import { MonthlyReviewsInbox } from "./coach-monthly-reviews-inbox-page";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { Badge } from "@/components/ui/badge";
@@ -33,6 +34,14 @@ function RatingValue({ value }: { value: string }) { const rating = Math.max(0, 
 
 function CoachUpdatesContent() {
   const { user, logout } = useAuth();
+  const [pageTab, setPageTab] = useState<"weekly" | "monthly">(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tab") === "monthly" ? "monthly" : "weekly"));
+  const [monthlyPending, setMonthlyPending] = useState(0);
+  useEffect(() => { api.get<{ pending: number }>("/updates/monthly-reviews/counts").then((response) => setMonthlyPending(response.pending)).catch(() => {}); }, []);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (pageTab === "monthly") url.searchParams.set("tab", "monthly"); else url.searchParams.delete("tab");
+    window.history.replaceState(null, "", url.toString());
+  }, [pageTab]);
   const [updates, setUpdates] = useState<WeeklyUpdate[]>([]);
   const [stats, setStats] = useState<StatsResponse>({ totalUnread: 0, pendingClients: [] });
   const [filter, setFilter] = useState<"all" | "unread">("all");
@@ -90,16 +99,20 @@ function CoachUpdatesContent() {
   }), [updates, search, thisWeekOnly]);
   const thisWeekCount = updates.filter((item) => item.week_start === weekStart()).length;
 
-  return <CoachShell title="Updates" user={user} logout={logout}>
+  return <CoachShell title="Updates & ανασκοπήσεις" user={user} logout={logout}>
     <div className="mx-auto max-w-4xl space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4"><div><h1 className="text-2xl font-bold">Εβδομαδιαία Updates</h1><p className="mt-1 text-sm text-muted-foreground">Δες τι χρειάζεται προσοχή και άνοιξε κάθε αναφορά για λεπτομέρειες.</p></div><div className="flex items-center gap-2"><Button nativeButton={false} render={<Link href="/coach/monthly-reviews" />} variant="outline" size="sm">Μηνιαίες ανασκοπήσεις</Button>{stats.totalUnread > 0 && <Badge className="h-auto rounded-full px-3 py-1">{stats.totalUnread} αδιάβαστα</Badge>}</div></header>
-      <div className="grid gap-3 sm:grid-cols-3"><StatCard label="Αδιάβαστα" value={String(stats.totalUnread)} icon={ClipboardList} /><StatCard label="Αυτή την εβδομάδα" value={String(thisWeekCount)} icon={CheckCircle2} /><StatCard label="Αναμένονται" value={String(stats.pendingClients.length)} icon={AlertTriangle} /></div>
-      {stats.pendingClients.length > 0 && <Card className="border-amber-200 bg-amber-50/60 dark:border-amber-900 dark:bg-amber-950/20"><CardContent className="flex flex-wrap items-center gap-3 p-4"><AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" /><p className="mr-auto text-sm font-medium">{stats.pendingClients.length} πελάτες δεν έχουν στείλει update αυτή την εβδομάδα.</p><div className="flex flex-wrap gap-2">{stats.pendingClients.slice(0, 4).map((client) => <Button key={client.id} nativeButton={false} render={<Link href={`/clients/${client.id}`} />} size="sm" variant="outline" className="bg-background">{client.fullName || client.email}</Button>)}</div></CardContent></Card>}
-      <div className="flex flex-wrap items-center gap-3 border-b pb-4"><Tabs value={filter} onValueChange={(value) => setFilter(value as "all" | "unread")}><TabsList><TabsTrigger value="all">Όλα</TabsTrigger><TabsTrigger value="unread">Αδιάβαστα</TabsTrigger></TabsList></Tabs><Button type="button" variant={lowScore ? "lime" : "outline"} className="h-9 rounded-full text-xs" onClick={() => setLowScore(value => !value)}>Σκορ &lt; 60</Button><div className="relative min-w-52 flex-1 sm:max-w-sm"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Αναζήτηση πελάτη" className="h-9 pl-9" /></div><label className="flex items-center gap-2 text-sm font-medium"><Switch checked={thisWeekOnly} onCheckedChange={(checked) => setThisWeekOnly(checked === true)} />Αυτή την εβδομάδα</label></div>
-      {error && <Card className="border-destructive/30"><CardContent className="p-4 text-sm text-destructive">{error}</CardContent></Card>}
-      {loading ? <UpdatesLoading /> : visibleUpdates.length ? <div className="divide-y rounded-lg border bg-card">{visibleUpdates.map((item) => <UpdateRow key={item.id} item={item} onOpen={() => setSelectedUpdate(item)} />)}</div> : <EmptyUpdates />}
-      {!loading && page < totalPages && <div className="flex justify-center"><Button variant="outline" onClick={() => void loadPage(page + 1, true)} disabled={loadingMore}>{loadingMore ? "Φόρτωση..." : "Δείτε περισσότερα"}</Button></div>}
-      {!loading && total > 0 && <p className="text-center text-xs text-muted-foreground">{total} updates συνολικά</p>}
+      <div className="flex flex-wrap items-center justify-between gap-3"><Tabs value={pageTab} onValueChange={(value) => setPageTab(value as "weekly" | "monthly")}><TabsList><TabsTrigger value="weekly">Εβδομαδιαία updates{stats.totalUnread > 0 && <Badge className="ml-1.5 h-5 rounded-full bg-foreground px-1.5 text-[10px] text-background">{stats.totalUnread}</Badge>}</TabsTrigger><TabsTrigger value="monthly">Μηνιαίες ανασκοπήσεις{monthlyPending > 0 && <Badge className="ml-1.5 h-5 rounded-full bg-foreground px-1.5 text-[10px] text-background">{monthlyPending}</Badge>}</TabsTrigger></TabsList></Tabs></div>
+
+      {pageTab === "monthly" ? <MonthlyReviewsInbox /> : <>
+        <header className="flex flex-wrap items-end justify-between gap-4"><div><h1 className="text-2xl font-bold">Εβδομαδιαία Updates</h1><p className="mt-1 text-sm text-muted-foreground">Δες τι χρειάζεται προσοχή και άνοιξε κάθε αναφορά για λεπτομέρειες.</p></div>{stats.totalUnread > 0 && <Badge className="h-auto rounded-full px-3 py-1">{stats.totalUnread} αδιάβαστα</Badge>}</header>
+        <div className="grid gap-3 sm:grid-cols-3"><StatCard label="Αδιάβαστα" value={String(stats.totalUnread)} icon={ClipboardList} /><StatCard label="Αυτή την εβδομάδα" value={String(thisWeekCount)} icon={CheckCircle2} /><StatCard label="Αναμένονται" value={String(stats.pendingClients.length)} icon={AlertTriangle} /></div>
+        {stats.pendingClients.length > 0 && <Card className="border-amber-200 bg-amber-50/60 dark:border-amber-900 dark:bg-amber-950/20"><CardContent className="flex flex-wrap items-center gap-3 p-4"><AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" /><p className="mr-auto text-sm font-medium">{stats.pendingClients.length} πελάτες δεν έχουν στείλει update αυτή την εβδομάδα.</p><div className="flex flex-wrap gap-2">{stats.pendingClients.slice(0, 4).map((client) => <Button key={client.id} nativeButton={false} render={<Link href={`/clients/${client.id}`} />} size="sm" variant="outline" className="bg-background">{client.fullName || client.email}</Button>)}</div></CardContent></Card>}
+        <div className="flex flex-wrap items-center gap-3 border-b pb-4"><Tabs value={filter} onValueChange={(value) => setFilter(value as "all" | "unread")}><TabsList><TabsTrigger value="all">Όλα</TabsTrigger><TabsTrigger value="unread">Αδιάβαστα</TabsTrigger></TabsList></Tabs><Button type="button" variant={lowScore ? "lime" : "outline"} className="h-9 rounded-full text-xs" onClick={() => setLowScore(value => !value)}>Σκορ &lt; 60</Button><div className="relative min-w-52 flex-1 sm:max-w-sm"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Αναζήτηση πελάτη" className="h-9 pl-9" /></div><label className="flex items-center gap-2 text-sm font-medium"><Switch checked={thisWeekOnly} onCheckedChange={(checked) => setThisWeekOnly(checked === true)} />Αυτή την εβδομάδα</label></div>
+        {error && <Card className="border-destructive/30"><CardContent className="p-4 text-sm text-destructive">{error}</CardContent></Card>}
+        {loading ? <UpdatesLoading /> : visibleUpdates.length ? <div className="divide-y rounded-lg border bg-card">{visibleUpdates.map((item) => <UpdateRow key={item.id} item={item} onOpen={() => setSelectedUpdate(item)} />)}</div> : <EmptyUpdates />}
+        {!loading && page < totalPages && <div className="flex justify-center"><Button variant="outline" onClick={() => void loadPage(page + 1, true)} disabled={loadingMore}>{loadingMore ? "Φόρτωση..." : "Δείτε περισσότερα"}</Button></div>}
+        {!loading && total > 0 && <p className="text-center text-xs text-muted-foreground">{total} updates συνολικά</p>}
+      </>}
     </div>
     <Sheet open={Boolean(selectedUpdate)} onOpenChange={(open) => !open && setSelectedUpdate(null)}><SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-xl">{selectedUpdate && <UpdateDetails item={selectedUpdate} onMarkRead={() => void markAsRead(selectedUpdate.id)} />}</SheetContent></Sheet>
   </CoachShell>;

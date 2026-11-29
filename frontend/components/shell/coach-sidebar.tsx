@@ -85,21 +85,29 @@ export function CoachSidebar({ user, logout, collapsed, onToggle }: CoachSidebar
   };
 
   const [unreadUpdates, setUnreadUpdates] = useState(0);
+  const [pendingMonthlyReviews, setPendingMonthlyReviews] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(0);
   useEffect(() => {
     const loadUnreadUpdates = () => api
       .get<{ totalUnread: number }>("/updates/stats")
       .then((data) => setUnreadUpdates(Number(data.totalUnread || 0)))
       .catch(() => {});
+    const loadMonthlyReviewCounts = () => api
+      .get<{ pending: number }>("/updates/monthly-reviews/counts")
+      .then((data) => setPendingMonthlyReviews(Number(data.pending || 0)))
+      .catch(() => {});
 
     void loadUnreadUpdates();
-    const interval = window.setInterval(() => void loadUnreadUpdates(), 10000);
+    void loadMonthlyReviewCounts();
+    const interval = window.setInterval(() => { void loadUnreadUpdates(); void loadMonthlyReviewCounts(); }, 10000);
     window.addEventListener("coach-updates-read", loadUnreadUpdates);
     window.addEventListener("focus", loadUnreadUpdates);
+    window.addEventListener("focus", loadMonthlyReviewCounts);
     return () => {
       window.clearInterval(interval);
       window.removeEventListener("coach-updates-read", loadUnreadUpdates);
       window.removeEventListener("focus", loadUnreadUpdates);
+      window.removeEventListener("focus", loadMonthlyReviewCounts);
     };
   }, []);
 
@@ -224,13 +232,13 @@ export function CoachSidebar({ user, logout, collapsed, onToggle }: CoachSidebar
               >
                 {Icon && <Icon className="size-4 shrink-0" />}
                 {!collapsed && <span className="flex-1 truncate">{section.label}</span>}
-                {!collapsed && section.key === "updates" && unreadUpdates > 0 && (
+                {!collapsed && section.key === "updates" && (unreadUpdates + pendingMonthlyReviews) > 0 && (
                   <Badge className="h-5 min-w-5 shrink-0 justify-center rounded-full bg-accent px-1.5 text-[10px] font-bold text-accent-foreground hover:bg-accent">
-                    {unreadUpdates}
+                    {unreadUpdates + pendingMonthlyReviews}
                   </Badge>
                 )}
-                {collapsed && section.key === "updates" && unreadUpdates > 0 && (
-                  <span className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full border-2 border-[var(--sp-black)] bg-accent" aria-label={`${unreadUpdates} unread updates`} />
+                {collapsed && section.key === "updates" && (unreadUpdates + pendingMonthlyReviews) > 0 && (
+                  <span className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full border-2 border-[var(--sp-black)] bg-accent" aria-label={`${unreadUpdates + pendingMonthlyReviews} unread updates`} />
                 )}
                 {!collapsed && section.key === "messages" && unreadMessages > 0 && (
                   <Badge className="h-5 min-w-5 shrink-0 justify-center rounded-full bg-accent px-1.5 text-[10px] font-bold text-accent-foreground hover:bg-accent">

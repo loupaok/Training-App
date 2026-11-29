@@ -77,6 +77,7 @@ import { CycleProtocolPanel } from "@/components/shared/cycle-protocol-panel";
 import { SupplementsPanel } from "@/components/shared/supplements-panel";
 import { ClientProfileTab } from "@/components/pages/client-profile-tab";
 import { NewPaymentSheet } from "@/components/pages/client-new-payment-sheet";
+import { ClientProgressTab } from "@/components/pages/client-progress-tab";
 
 const TrainingPlanEditor = dynamic(
   () => import("@/components/shared/training-plan-editor").then((module) => module.TrainingPlanEditor),
@@ -861,7 +862,7 @@ function ClientDetailContent({ clientId }: { clientId: string }) {
             </TabsContent>}
 
             {activeTab === "progress" && <TabsContent value="progress" className="mt-6">
-              <ProgressTab client={client} />
+              <ClientProgressTab clientId={client.id ?? 0} clientName={client.full_name || client.email || "client"} />
             </TabsContent>}
 
             {activeTab === "plans" && <TabsContent value="plans" className="mt-6 space-y-5">

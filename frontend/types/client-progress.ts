@@ -29,6 +29,7 @@ export interface ClientProgressWeek {
   note?: string | null;
   updateId?: number | null;
   submittedAt?: string | null;
+  answers?: Array<{ step: string; label: string; type: string; value: unknown }>;
 }
 
 export interface ClientProgressMeasurement {
@@ -37,7 +38,7 @@ export interface ClientProgressMeasurement {
   unit: "cm" | "%";
   initial?: number | null;
   current?: number | null;
-  delta?: number | null;
+  delta: number | null;
 }
 
 export interface ClientProgressRecord {
@@ -46,6 +47,12 @@ export interface ClientProgressRecord {
   reps?: number | null;
   date: string;
   improvementKg?: number | null;
+}
+
+export interface ClientProgressTrainingMonth {
+  month: string;
+  volumeKg: number;
+  completedWorkouts: number;
 }
 
 export interface ClientProgressStats {
@@ -63,5 +70,6 @@ export interface ClientProgressResponse {
   measurements: ClientProgressMeasurement[];
   photos: ClientProgressPhoto[];
   prs: ClientProgressRecord[];
+  trainingMonths: ClientProgressTrainingMonth[];
   stats: ClientProgressStats;
 }

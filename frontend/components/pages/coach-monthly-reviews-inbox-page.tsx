@@ -1,0 +1,373 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { toast } from "sonner";
+import { Bell, Check, ChevronLeft, ChevronRight, ClipboardCheck, Search, Send, X } from "lucide-react";
+import { ProtectedRoute } from "@/components/auth/protected-route";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { api } from "@/lib/api/client";
+
+type Status = "submitted" | "reviewed" | "replied" | "expired";
+type FlagLevel = "red" | "amber";
+type Flag = { type: string; level: FlagLevel; label: string; field: string; commentField: string };
+type Satisfaction = { training: number | null; nutrition: number | null; consistency: number | null; communication: number | null };
+type Summary = { weights: { first: number | null; last: number | null; delta: number | null }; updates: { completed: number; expected: number; averageScore: number | null }; workouts: { completed: number; planned: number | null } };
+type Review = {
+  id: number; clientId: number; clientName: string; clientEmail: string; clientPhoto?: string | null;
+  cycleNo: number; periodStart: string; periodEnd: string; status: Status; dueAt: string;
+  submittedAt?: string | null; reviewedAt?: string | null; coachReply?: string | null;
+  flags: Flag[]; summary: Summary; satisfaction: Satisfaction;
+};
+type Answer = { id: string; label: string; type: string; value: unknown };
+type AnswerStep = { id: string; title: string; answers: Answer[] };
+type Detail = { review: Review & { answers: AnswerStep[] }; summary: Summary; photos: Array<{ url: string; angle: string; week_start: string }> };
+type Counts = { pending: number; flagged: number; reviewed: number; missing: number; all: number };
+type Filter = "pending" | "flagged" | "reviewed" | "missing" | "all";
+
+const filterTabs: Array<{ key: Filter; label: string }> = [
+  { key: "pending", label: "Προς έλεγχο" },
+  { key: "flagged", label: "Με σημάνσεις" },
+  { key: "reviewed", label: "Ελέγχθηκαν" },
+  { key: "missing", label: "Δεν υποβλήθηκαν" },
+  { key: "all", label: "Όλες" },
+];
+const statusText: Record<Status, string> = { submitted: "Προς έλεγχο", reviewed: "Ελέγχθηκε", replied: "Απαντήθηκε", expired: "Δεν υποβλήθηκε" };
+const statusClass: Record<Status, string> = { submitted: "bg-accent text-accent-foreground", reviewed: "bg-muted text-muted-foreground", replied: "bg-foreground text-accent", expired: "bg-[#fdecec] text-[#b42318]" };
+const monthFormatter = new Intl.DateTimeFormat("el-GR", { month: "long", year: "numeric" });
+const shortDateFormatter = new Intl.DateTimeFormat("el-GR", { day: "numeric", month: "short" });
+
+function date(value?: string | null) { return value ? shortDateFormatter.format(new Date(value)) : "—"; }
+function relativeOrDate(value?: string | null) {
+  if (!value) return "—";
+  const diffDays = Math.round((Date.now() - new Date(value).getTime()) / 86_400_000);
+  if (diffDays <= 0) return "σήμερα";
+  if (diffDays === 1) return "χθες";
+  if (diffDays < 7) return `πριν ${diffDays} ημέρες`;
+  return date(value);
+}
+function monthOptions() {
+  const options: Array<{ value: string; label: string }> = [];
+  const cursor = new Date();
+  cursor.setDate(1);
+  for (let index = 0; index < 13; index += 1) {
+    const value = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}`;
+    options.push({ value, label: monthFormatter.format(cursor) });
+    cursor.setMonth(cursor.getMonth() - 1);
+  }
+  return options;
+}
+function answerText(value: unknown) {
+  if (value === null || value === undefined || value === "") return "— δεν απάντησε";
+  if (typeof value === "boolean") return value ? "Ναι" : "Όχι";
+  if (Array.isArray(value)) return value.join(", ");
+  if (typeof value === "object") { const object = value as { chips?: string[]; text?: string }; return [object.chips?.join(", "), object.text].filter(Boolean).join(" · ") || "Συμπληρώθηκε"; }
+  return String(value);
+}
+function satisfactionTone(value: number | null) { if (value == null) return "bg-muted"; if (value >= 4) return "bg-accent"; if (value === 3) return "bg-[#f2cf7a]"; return "bg-[#e06b6b]"; }
+
+function SatisfactionBars({ satisfaction }: { satisfaction: Satisfaction }) {
+  const items: Array<{ key: keyof Satisfaction; label: string }> = [
+    { key: "training", label: "Προπόνηση" }, { key: "nutrition", label: "Διατροφή" },
+    { key: "consistency", label: "Συνέπεια" }, { key: "communication", label: "Επικοινωνία" },
+  ];
+  return <span className="flex gap-1.5">{items.map((item) => {
+    const value = satisfaction[item.key];
+    const tone = satisfactionTone(value);
+    return <Tooltip key={item.key}><TooltipTrigger render={<span className="flex gap-0.5" />}>{Array.from({ length: 5 }, (_, index) => <i key={index} className={`h-3 w-1.5 rounded-full ${value != null && index < value ? tone : "bg-muted"}`} />)}</TooltipTrigger><TooltipContent>{item.label}{value != null ? `: ${value}/5` : ": —"}</TooltipContent></Tooltip>;
+  })}</span>;
+}
+
+function FlagBadges({ flags }: { flags: Flag[] }) {
+  if (!flags.length) return <span className="text-xs text-muted-foreground">—</span>;
+  return <div className="flex flex-wrap gap-1">{flags.map((flag, index) => <Badge key={index} className={`h-5 rounded-full px-2 text-[10px] font-extrabold ${flag.level === "red" ? "bg-[#fdecec] text-[#b42318]" : "bg-[#fff4dc] text-[#8a5a00]"}`}>{flag.label}</Badge>)}</div>;
+}
+
+function Metric({ label, value, lime }: { label: string; value: string | number; lime?: boolean }) {
+  return <div className={`rounded-[12px] p-2.5 ${lime ? "bg-accent text-accent-foreground" : "bg-muted"}`}><p className={`text-[10px] font-bold ${lime ? "text-black/70" : "text-muted-foreground"}`}>{label}</p><b className="mt-0.5 block text-[16px]">{value}</b></div>;
+}
+
+function findAnswer(detail: Detail | null, id: string): Answer | undefined {
+  for (const step of detail?.review.answers || []) { const found = step.answers.find((answer) => answer.id === id); if (found) return found; }
+  return undefined;
+}
+
+function ReviewSheet({ detail, loading, queueMode, index, total, onClose, onMove, onReview, onReply, onRemind }: {
+  detail: Detail | null; loading: boolean; queueMode: boolean; index: number; total: number;
+  onClose: () => void; onMove: (direction: -1 | 1) => void;
+  onReview: () => Promise<void>; onReply: (message: string) => Promise<void>; onRemind: () => Promise<void>;
+}) {
+  const [reply, setReply] = useState(""); const [saving, setSaving] = useState<"review" | "reply" | null>(null);
+  const replyRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => setReply(detail?.review.coachReply || ""), [detail?.review.id, detail?.review.coachReply]);
+
+  useEffect(() => {
+    if (!detail) return;
+    const handler = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing = target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+      if (event.key === "Escape") { onClose(); return; }
+      if (typing) return;
+      if (event.key === "j" || event.key === "J" || event.key === "ArrowRight") onMove(1);
+      else if (event.key === "k" || event.key === "K" || event.key === "ArrowLeft") onMove(-1);
+      else if (event.key === "e" || event.key === "E") void mark();
+      else if (event.key === "r" || event.key === "R") replyRef.current?.focus();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail?.review.id]);
+
+  const review = detail?.review;
+  const delta = detail?.summary.weights.delta;
+  const expired = review?.status === "expired";
+  const mark = async () => { if (!review || expired) return; setSaving("review"); try { await onReview(); } finally { setSaving(null); } };
+  const send = async () => { if (!review || expired || !reply.trim()) return; setSaving("reply"); try { await onReply(reply.trim()); } finally { setSaving(null); } };
+
+  return <Sheet open={Boolean(detail) || loading} onOpenChange={(open) => !open && onClose()}>
+    <SheetContent className="w-full overflow-y-auto border-0 p-0 sm:max-w-[580px]">
+      <div className="sticky top-0 z-10 flex items-start gap-3 border-b bg-card px-6 py-5">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            {queueMode && total > 0 && <Badge className="h-6 rounded-full bg-foreground px-2.5 text-[11px] font-extrabold text-accent">Έλεγχος · {index + 1}/{total}</Badge>}
+          </div>
+          <h2 className="mt-1 text-[19px] font-extrabold tracking-[-.3px]">Μηνιαία ανασκόπηση{review ? ` · ${review.clientName || review.clientEmail}` : ""}</h2>
+          <p className="mt-0.5 truncate text-[12px] text-muted-foreground">{review ? `${review.cycleNo}ος μήνας · υποβλήθηκε ${date(review.submittedAt)}` : ""}</p>
+        </div>
+        {total > 1 && <div className="flex items-center gap-1">
+          <Button variant="outline" size="icon" className="h-9 w-9 rounded-full" disabled={index <= 0} onClick={() => onMove(-1)}><ChevronLeft className="h-4 w-4" /></Button>
+          <Button variant="outline" size="icon" className="h-9 w-9 rounded-full" disabled={index >= total - 1} onClick={() => onMove(1)}><ChevronRight className="h-4 w-4" /></Button>
+        </div>}
+        <Button variant="outline" size="icon" className="h-9 w-9 rounded-full" onClick={onClose}><X className="h-4 w-4" /></Button>
+      </div>
+
+      {loading || !detail ? <div className="space-y-4 p-6"><Skeleton className="h-20 w-full" /><Skeleton className="h-32 w-full" /><Skeleton className="h-48 w-full" /></div> : <div className="space-y-5 px-6 py-5">
+        <div className="flex items-center justify-between gap-2">
+          <Link href={`/clients/${review?.clientId}`} className="text-[12px] font-extrabold hover:underline">Καρτέλα πελάτη ↗</Link>
+        </div>
+        {review && review.flags.length > 0 && <div className="flex flex-col gap-2">{review.flags.map((flag, index) => {
+          const comment = findAnswer(detail, flag.commentField);
+          const commentText = comment && typeof comment.value === "string" && comment.value.trim() ? comment.value.trim() : null;
+          return <div key={index} className={`flex items-start gap-2 rounded-xl px-3 py-2.5 text-[12px] ${flag.level === "red" ? "bg-[#fdecec] text-[#8a1c12]" : "bg-[#fff4dc] text-[#5c3c00]"}`}>
+            <span className="mt-0.5">⚠</span>
+            <span><b>{flag.label}</b>{commentText ? <> · «{commentText}»</> : null}</span>
+          </div>;
+        })}</div>}
+        <div className="grid grid-cols-4 gap-2">
+          <Metric label="Βάρος κύκλου" value={delta == null ? "—" : `${delta > 0 ? "+" : ""}${delta} kg`} lime />
+          <Metric label="Μ.ό. σκορ" value={detail.summary.updates.averageScore ?? "—"} />
+          <Metric label="Updates" value={`${detail.summary.updates.completed}/${detail.summary.updates.expected}`} />
+          <Metric label="Προπονήσεις" value={detail.summary.workouts.planned ? `${detail.summary.workouts.completed}/${detail.summary.workouts.planned}` : detail.summary.workouts.completed} />
+        </div>
+
+        <section>
+          <p className="mb-2 text-[11px] font-extrabold tracking-[.8px] text-muted-foreground">ΙΚΑΝΟΠΟΙΗΣΗ</p>
+          <div className="flex flex-col gap-3 rounded-[14px] border p-3">
+            {[["training", "Προπονητικό πλάνο"], ["nutrition", "Διατροφικό πλάνο"], ["consistency", "Δική σου συνέπεια"]].map(([key, label]) => {
+              const value = review?.satisfaction[key as keyof Satisfaction];
+              const comment = findAnswer(detail, `${key}_satisfaction_comment`);
+              const commentText = comment && typeof comment.value === "string" && comment.value.trim() ? comment.value.trim() : null;
+              return <div key={key} className="flex flex-col gap-1">
+                <div className="flex items-center gap-2"><span className="flex-1 text-[13px] font-bold">{label}</span><span className="flex gap-0.5">{Array.from({ length: 5 }, (_, index) => <i key={index} className={`h-2 w-4 rounded-sm ${value != null && index < value ? satisfactionTone(value) : "bg-muted"}`} />)}</span></div>
+                {commentText && <p className="rounded-lg bg-muted px-2.5 py-1.5 text-[12px] text-muted-foreground">«{commentText}»</p>}
+              </div>;
+            })}
+          </div>
+        </section>
+
+        <section>
+          <p className="mb-2 text-[11px] font-extrabold tracking-[.8px] text-muted-foreground">ΣΤΟΧΟΣ &amp; ΕΣΤΙΑΣΗ</p>
+          <div className="flex flex-col gap-3 rounded-[14px] border p-3 text-[13px]">
+            <div><span className="text-[12px] text-muted-foreground">Στόχος</span><p className="font-bold">{findAnswer(detail, "goal_unchanged")?.value === false ? answerText(findAnswer(detail, "new_goal")?.value) : "Ίδιος στόχος"}</p></div>
+            <div className="flex flex-wrap gap-1.5"><span className="w-full text-[12px] text-muted-foreground">Εστίαση</span>{[findAnswer(detail, "training_focus"), findAnswer(detail, "nutrition_focus")].flatMap((answer) => {
+              const value = answer?.value as { chips?: string[] } | string[] | undefined;
+              const chips = Array.isArray(value) ? value : value?.chips || [];
+              return chips.map((chip, index) => <Badge key={`${answer?.id}-${index}`} className="h-6 rounded-full bg-muted px-2.5 text-[11px] font-bold text-foreground">{chip}</Badge>);
+            })}</div>
+            <div><span className="text-[12px] text-muted-foreground">Προτεραιότητα επόμενου κύκλου</span><p className="mt-1 inline-block rounded-md bg-[#f1fbd6] px-2 py-1 font-bold">{answerText(findAnswer(detail, "next_cycle_priority")?.value)}</p></div>
+          </div>
+        </section>
+
+        <section>
+          <p className="mb-2 text-[11px] font-extrabold tracking-[.8px] text-muted-foreground">ΔΥΣΚΟΛΙΕΣ &amp; ΑΛΛΑΓΕΣ</p>
+          <div className="overflow-hidden rounded-[14px] border">
+            {["main_progress", "main_difficulty", "life_changed_details", "other_discussion"].map((id) => {
+              const answer = findAnswer(detail, id);
+              if (!answer) return null;
+              return <div key={id} className="border-b p-3 last:border-0"><p className="text-[12px] text-muted-foreground">{answer.label}</p><p className="mt-1 whitespace-pre-wrap text-[13px] font-bold leading-5">{answerText(answer.value)}</p></div>;
+            })}
+          </div>
+        </section>
+
+        <section>
+          <p className="mb-2 text-[11px] font-extrabold tracking-[.8px] text-muted-foreground">ΑΠΑΝΤΗΣΗ COACH</p>
+          <Textarea ref={replyRef} value={reply} onChange={(event) => setReply(event.target.value)} placeholder="Τι αλλάζει στον επόμενο κύκλο;" className="min-h-28 rounded-[14px]" />
+        </section>
+      </div>}
+
+      <div className="sticky bottom-0 flex flex-col gap-2 border-t bg-card px-6 py-4">
+        {expired ? <Button variant="outline" disabled={saving !== null} onClick={() => void (async () => { setSaving("review"); try { await onRemind(); } finally { setSaving(null); } })()} className="h-11 rounded-full font-extrabold"><Bell className="mr-1.5 h-4 w-4" />Υπενθύμιση</Button> : <div className="flex gap-2">
+          <Button variant="outline" disabled={saving !== null || !review} onClick={() => void mark()} className="h-11 rounded-full px-4 font-extrabold"><Check className="mr-1.5 h-4 w-4" />{queueMode ? "Ελέγχθηκε & επόμενη" : "Ελέγχθηκε"}</Button>
+          <Button disabled={saving !== null || !review || !reply.trim()} onClick={() => void send()} className="h-11 flex-1 rounded-full bg-accent px-3 font-extrabold text-accent-foreground"><Send className="mr-1.5 h-4 w-4 shrink-0" /><span className="truncate">Απάντηση με πλάνο</span></Button>
+        </div>}
+        <span className="hidden text-center text-[11px] text-muted-foreground sm:block">Πλήκτρα: <b>J/K</b> επόμενη/προηγούμενη · <b>E</b> ελέγχθηκε · <b>R</b> απάντηση · <b>Esc</b> κλείσιμο</span>
+      </div>
+    </SheetContent>
+  </Sheet>;
+}
+
+export function MonthlyReviewsInbox() {
+  const [items, setItems] = useState<Review[]>([]);
+  const [counts, setCounts] = useState<Counts>({ pending: 0, flagged: 0, reviewed: 0, missing: 0, all: 0 });
+  const [filter, setFilter] = useState<Filter>("pending");
+  const [month, setMonth] = useState("");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [queueMode, setQueueMode] = useState(false);
+
+  const loadCounts = () => api.get<Counts>("/updates/monthly-reviews/counts").then(setCounts).catch(() => {});
+  const load = (targetPage: number, append = false) => {
+    append ? setLoadingMore(true) : setLoading(true);
+    const params = new URLSearchParams({ filter, page: String(targetPage) });
+    if (month) params.set("month", month);
+    if (query.trim()) params.set("q", query.trim());
+    api.get<{ items: Review[]; total: number; page: number }>(`/updates/monthly-reviews?${params}`)
+      .then((response) => { setItems((current) => append ? [...current, ...response.items] : response.items); setTotal(response.total); setPage(response.page); })
+      .finally(() => { setLoading(false); setLoadingMore(false); });
+  };
+  useEffect(() => { void loadCounts(); }, []);
+  useEffect(() => { void load(1); }, [filter, month]);
+  useEffect(() => { const id = window.setTimeout(() => load(1), 300); return () => window.clearTimeout(id); }, [query]);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const reviewId = Number(url.searchParams.get("review"));
+    if (reviewId) setSelectedId(reviewId);
+  }, []);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (selectedId) url.searchParams.set("review", String(selectedId)); else url.searchParams.delete("review");
+    window.history.replaceState(null, "", url.toString());
+    if (!selectedId) { setDetail(null); return; }
+    setDetailLoading(true);
+    api.get<Detail>(`/updates/monthly-reviews/${selectedId}`).then(setDetail).finally(() => setDetailLoading(false));
+  }, [selectedId]);
+
+  const queue = useMemo(() => items, [items]);
+  const queueIndex = selectedId ? queue.findIndex((item) => item.id === selectedId) : -1;
+
+  const close = () => { setSelectedId(null); setQueueMode(false); };
+  const open = (review: Review, fromQueue = false) => { setSelectedId(review.id); setQueueMode(fromQueue || filter === "pending"); };
+  const move = (direction: -1 | 1) => { const next = queue[queueIndex + direction]; if (next) setSelectedId(next.id); };
+
+  const applyLocalUpdate = (id: number, patch: Partial<Review>) => {
+    setItems((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
+    setDetail((current) => current && current.review.id === id ? { ...current, review: { ...current.review, ...patch } } : current);
+  };
+
+  const advanceOrFinish = (id: number) => {
+    if (!queueMode) return;
+    const remaining = queue.filter((item) => item.id !== id && item.status === "submitted");
+    const next = remaining[0];
+    if (next) { setSelectedId(next.id); return; }
+    toast.success("Τελείωσες! Όλες ελέγχθηκαν");
+    close();
+  };
+
+  const review = async () => {
+    if (!selectedId) return;
+    const response = await api.put<{ status: Status; reviewedAt: string }>(`/updates/monthly-reviews/${selectedId}/review`, {});
+    applyLocalUpdate(selectedId, { status: response.status, reviewedAt: response.reviewedAt });
+    toast.success("Ελέγχθηκε.");
+    void loadCounts();
+    advanceOrFinish(selectedId);
+  };
+  const reply = async (message: string) => {
+    if (!selectedId) return;
+    const response = await api.post<{ status: Status; coachReply: string; reviewedAt: string }>(`/updates/monthly-reviews/${selectedId}/reply`, { message });
+    applyLocalUpdate(selectedId, { status: response.status, coachReply: response.coachReply, reviewedAt: response.reviewedAt });
+    toast.success("Στάλθηκε η απάντηση.");
+    void loadCounts();
+    advanceOrFinish(selectedId);
+  };
+  const remind = async () => {
+    if (!selectedId) return;
+    try { await api.post(`/updates/monthly-reviews/${selectedId}/remind`, {}); toast.success("Στάλθηκε υπενθύμιση."); }
+    catch (error) { toast.error(error instanceof Error ? error.message : "Δεν στάλθηκε η υπενθύμιση."); }
+  };
+
+  return <div className="space-y-5">
+    <header className="flex flex-wrap items-end justify-between gap-4">
+      <div><h1 className="text-2xl font-extrabold tracking-[-.5px]">Μηνιαίες ανασκοπήσεις</h1><p className="mt-1 text-sm text-muted-foreground">{counts.pending} προς έλεγχο · {counts.flagged} με σημάνσεις</p></div>
+      <Button className="h-11 rounded-full bg-accent px-5 font-extrabold text-accent-foreground" disabled={!queue.length} onClick={() => queue[0] && open(queue[0], true)}><ClipboardCheck className="mr-2 h-4 w-4" />Ξεκίνα έλεγχο</Button>
+    </header>
+
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap gap-1 rounded-full bg-muted p-1">
+        {filterTabs.map((tab) => <button key={tab.key} type="button" onClick={() => setFilter(tab.key)} className={`h-8 rounded-full px-3 text-[12px] font-extrabold transition-colors ${filter === tab.key ? "bg-foreground text-background" : "text-muted-foreground"}`}>{tab.label} <span className="ml-1 opacity-70">{counts[tab.key]}</span></button>)}
+      </div>
+      <div className="relative min-w-[200px] flex-1 sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={query} onChange={(event) => setQuery(event.target.value)} className="h-9 rounded-full pl-9" placeholder="Αναζήτηση πελάτη" /></div>
+      <select value={month} onChange={(event) => setMonth(event.target.value)} className="h-9 rounded-full border bg-background px-3 text-[12px] font-extrabold capitalize">
+        <option value="">Όλοι οι μήνες</option>
+        {monthOptions().map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    </div>
+
+    {loading ? <div className="space-y-2"><Skeleton className="h-16 w-full rounded-[20px]" /><Skeleton className="h-16 w-full rounded-[20px]" /><Skeleton className="h-16 w-full rounded-[20px]" /></div> : queue.length ? <Card className="overflow-hidden rounded-[20px] shadow-none"><CardContent className="p-0">
+      <div className="hidden grid-cols-[minmax(160px,1.2fr)_110px_90px_minmax(140px,1fr)_130px_120px_110px_100px] gap-3 bg-muted px-5 py-3 text-[10px] font-extrabold tracking-[.6px] text-muted-foreground lg:grid">
+        <span>ΠΕΛΑΤΗΣ</span><span>ΚΥΚΛΟΣ</span><span>ΥΠΟΒΛΗΘΗΚΕ</span><span>ΣΗΜΑΝΣΕΙΣ</span><span>ΙΚΑΝΟΠΟΙΗΣΗ</span><span>ΒΑΡΟΣ · ΣΚΟΡ</span><span>STATUS</span><span />
+      </div>
+      {queue.map((item) => {
+        const redFlag = item.flags.some((flag) => flag.level === "red");
+        return <div key={item.id} className={`grid grid-cols-1 gap-3 border-t px-5 py-4 lg:grid-cols-[minmax(160px,1.2fr)_110px_90px_minmax(140px,1fr)_130px_120px_110px_100px] lg:items-center ${item.status === "submitted" ? "bg-card" : "bg-card/60 opacity-80"} ${redFlag ? "shadow-[inset_3px_0_0_#0b0b0b]" : ""}`}>
+          <div className="flex min-w-0 items-center gap-2"><b className="truncate text-[14px]">{item.clientName || item.clientEmail}</b></div>
+          <div className="flex flex-col"><b className="text-[13px]">{item.cycleNo}ος μήνας</b><small className="text-[11px] text-muted-foreground">{date(item.periodStart)} – {date(item.periodEnd)}</small></div>
+          <span className="text-[12px] font-bold">{item.status === "expired" ? "—" : relativeOrDate(item.submittedAt)}</span>
+          <FlagBadges flags={item.flags} />
+          <SatisfactionBars satisfaction={item.satisfaction} />
+          <div className="flex flex-col text-[12px] text-muted-foreground"><b className={`text-[13px] ${item.summary.weights.delta != null && item.summary.weights.delta < 0 ? "text-[#2f7a00]" : "text-foreground"}`}>{item.summary.weights.delta == null ? "—" : `${item.summary.weights.delta > 0 ? "+" : ""}${item.summary.weights.delta} kg`}</b><span>σκορ {item.summary.updates.averageScore ?? "—"} · {item.summary.updates.completed}/{item.summary.updates.expected}</span></div>
+          <Badge className={`h-6 w-fit rounded-full px-2 text-[11px] font-extrabold ${statusClass[item.status]}`}>{statusText[item.status]}</Badge>
+          {item.status === "expired" ? <Button size="sm" variant="outline" className="rounded-full font-extrabold" onClick={() => open(item)}><Bell className="mr-1.5 h-3.5 w-3.5" />Υπενθύμιση</Button> : <Button size="sm" className="rounded-full bg-foreground font-extrabold text-background" onClick={() => open(item)}>Άνοιγμα</Button>}
+        </div>;
+      })}
+    </CardContent></Card> : <Card className="rounded-[20px] shadow-none"><CardContent className="grid min-h-60 place-items-center text-center"><div><ClipboardCheck className="mx-auto h-9 w-9 text-accent" /><h2 className="mt-3 font-extrabold">Όλα ελέγχθηκαν 🎉</h2><p className="mt-1 text-sm text-muted-foreground">Καμία ανασκόπηση δεν περιμένει.</p></div></CardContent></Card>}
+
+    {!loading && queue.length < total && <div className="flex justify-center"><Button variant="outline" onClick={() => void load(page + 1, true)} disabled={loadingMore}>{loadingMore ? "Φόρτωση…" : "Δείτε περισσότερες"}</Button></div>}
+
+    <ReviewSheet detail={detail} loading={detailLoading} queueMode={queueMode} index={queueIndex} total={queue.length} onClose={close} onMove={move} onReview={review} onReply={reply} onRemind={remind} />
+  </div>;
+}
+
+// The inbox now lives under the merged "Updates & ανασκοπήσεις" nav item as a
+// tab (`/coach/updates?tab=monthly`). This route only redirects old links —
+// including the `?reviewId=` shape the coach-notification emails used before.
+function MonthlyReviewsRedirect() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  useEffect(() => {
+    const reviewId = searchParams.get("reviewId") || searchParams.get("review");
+    const target = new URLSearchParams({ tab: "monthly" });
+    if (reviewId) target.set("review", reviewId);
+    router.replace(`/coach/updates?${target}`);
+  }, [router, searchParams]);
+  return null;
+}
+
+export default function CoachMonthlyReviewsInboxPage() {
+  return <ProtectedRoute allow="coach"><MonthlyReviewsRedirect /></ProtectedRoute>;
+}

@@ -31,6 +31,19 @@ async function addColumnIfMissing(connection, table, column, definition) {
   if (!existing) await connection.query(`ALTER TABLE \`${table}\` ADD COLUMN ${definition}`);
 }
 
+// A cheap metadata check avoids rebuilding the ENUM on every request — the
+// ALTER only runs the one time an installation is missing a newer value.
+async function ensureEnumIncludes(connection, table, column, values, fullColumnDefinitionSql) {
+  const [[row]] = await connection.query(
+    `SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [table, column],
+  );
+  const current = row?.COLUMN_TYPE || '';
+  if (values.some((value) => !current.includes(`'${value}'`))) {
+    await connection.query(`ALTER TABLE \`${table}\` MODIFY COLUMN ${fullColumnDefinitionSql}`);
+  }
+}
+
 function parseLegacyAnswer(value) {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value !== 'string') return value;
@@ -198,6 +211,9 @@ export async function ensureMonthlyReviewSchema(connection) {
     )
   `);
   await addColumnIfMissing(connection, 'monthly_reviews', 'auto_snapshot', 'auto_snapshot JSON NULL AFTER answers');
+  await addColumnIfMissing(connection, 'monthly_reviews', 'flags', 'flags JSON NULL AFTER coach_reply');
+  await ensureEnumIncludes(connection, 'monthly_reviews', 'status', ['replied'],
+    "status ENUM('open', 'draft', 'submitted', 'reviewed', 'replied', 'expired') NOT NULL DEFAULT 'open'");
   await connection.query(`
     CREATE TABLE IF NOT EXISTS monthly_review_deliveries (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -209,6 +225,85 @@ export async function ensureMonthlyReviewSchema(connection) {
         FOREIGN KEY (review_id) REFERENCES monthly_reviews(id) ON DELETE CASCADE
     )
   `);
+  // 'coach_reminder' is the manually-triggered "Υπενθύμιση" button, kept apart
+  // from the cron's automatic 2-days-before-due 'reminder' so each has its own
+  // once-per-24h throttle instead of sharing the unique (review_id, type) row.
+  await ensureEnumIncludes(connection, 'monthly_review_deliveries', 'delivery_type', ['coach_reminder'],
+    "delivery_type ENUM('reminder', 'coach_reminder') NOT NULL");
+}
+
+const satisfactionScaleLabels = ['Καθόλου', 'Λίγο', 'Μέτρια', 'Αρκετά', 'Πολύ'];
+const satisfactionFlagFields = [
+  { id: 'training_satisfaction', label: 'Προπόνηση' },
+  { id: 'nutrition_satisfaction', label: 'Διατροφή' },
+  { id: 'consistency_satisfaction', label: 'Συνέπεια' },
+];
+const communicationSatisfactionScore = { 'Πλήρως': 5, 'Σε μεγάλο βαθμό': 4, 'Μερικώς': 3, 'Χρειάζομαι περισσότερη υποστήριξη': 1 };
+
+// 'chips' answers are stored as { chips: string[], text } (see answerText()
+// on the frontend), not as a plain string or array — unwrap either shape.
+function chipValues(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value.chips)) return value.chips;
+  return value ? [value] : [];
+}
+
+// Computed once at submission time (per §4 of the spec) and stored on
+// monthly_reviews.flags — never recomputed on every list load.
+export function computeMonthlyReviewFlags(answers) {
+  const flags = [];
+  for (const field of satisfactionFlagFields) {
+    const value = Number(answers?.[field.id]);
+    if (!Number.isInteger(value) || value < 1 || value > 5) continue;
+    const scaleLabel = satisfactionScaleLabels[value - 1];
+    if (value <= 2) flags.push({ type: 'satisfaction', level: 'red', label: `${field.label}: ${scaleLabel}`, field: field.id, commentField: `${field.id}_comment` });
+    else if (value === 3) flags.push({ type: 'satisfaction', level: 'amber', label: `${field.label}: ${scaleLabel}`, field: field.id, commentField: `${field.id}_comment` });
+  }
+  const communicationValues = chipValues(answers?.communication_satisfaction);
+  if (communicationValues.includes('Χρειάζομαι περισσότερη υποστήριξη')) flags.push({ type: 'satisfaction', level: 'red', label: 'Επικοινωνία: Χρειάζεται υποστήριξη', field: 'communication_satisfaction', commentField: 'communication_satisfaction_comment' });
+  else if (communicationValues.includes('Μερικώς')) flags.push({ type: 'satisfaction', level: 'amber', label: 'Επικοινωνία: Μερικώς', field: 'communication_satisfaction', commentField: 'communication_satisfaction_comment' });
+  if (answers?.goal_unchanged === false) flags.push({ type: 'goal', level: 'amber', label: 'Άλλαξε ο στόχος', field: 'goal_unchanged', commentField: 'new_goal' });
+  if (answers?.life_changed === true) flags.push({ type: 'health', level: 'amber', label: 'Αλλαγή υγείας', field: 'life_changed', commentField: 'life_changed_details' });
+  const order = { red: 0, amber: 1 };
+  return flags.sort((a, b) => order[a.level] - order[b.level]);
+}
+
+function monthlyReviewSatisfaction(answers) {
+  const communication = chipValues(answers?.communication_satisfaction)[0];
+  return {
+    training: Number.isFinite(Number(answers?.training_satisfaction)) ? Number(answers.training_satisfaction) : null,
+    nutrition: Number.isFinite(Number(answers?.nutrition_satisfaction)) ? Number(answers.nutrition_satisfaction) : null,
+    consistency: Number.isFinite(Number(answers?.consistency_satisfaction)) ? Number(answers.consistency_satisfaction) : null,
+    communication: communicationSatisfactionScore[communication] ?? null,
+  };
+}
+
+function flagTier(flags) {
+  if ((flags || []).some((flag) => flag.level === 'red')) return 0;
+  if ((flags || []).some((flag) => flag.level === 'amber')) return 1;
+  return 2;
+}
+
+// Shared by the counts endpoint and the list endpoint so both agree on exactly
+// which rows are in scope for this coach — only statuses the coach can act on.
+async function fetchScopedMonthlyReviewRows(connection, user) {
+  const coachOnly = user.role === 'coach';
+  const [rows] = await connection.query(
+    `SELECT review.id, review.client_id, review.cycle_no, review.period_start, review.period_end,
+            review.status, review.due_at, review.submitted_at, review.reviewed_at, review.coach_reply, review.flags, review.answers,
+            user.full_name AS client_name, user.email AS client_email, user.profile_photo AS client_photo
+     FROM monthly_reviews review INNER JOIN users user ON user.id = review.client_id
+     ${coachOnly ? "INNER JOIN coach_clients coach_client ON coach_client.client_id = review.client_id AND coach_client.status = 'active'" : ''}
+     WHERE review.status IN ('submitted', 'reviewed', 'replied', 'expired')
+     ${coachOnly ? 'AND coach_client.coach_id = ?' : ''}`,
+    coachOnly ? [user.id] : [],
+  );
+  return rows.map((row) => ({
+    id: row.id, clientId: row.client_id, clientName: row.client_name, clientEmail: row.client_email, clientPhoto: row.client_photo,
+    cycleNo: row.cycle_no, periodStart: row.period_start, periodEnd: row.period_end,
+    status: row.status, dueAt: row.due_at, submittedAt: row.submitted_at, reviewedAt: row.reviewed_at, coachReply: row.coach_reply,
+    flags: parseJsonValue(row.flags, []), answers: parseJsonValue(row.answers),
+  }));
 }
 
 function parseFormDefinition(value) {
@@ -1406,9 +1501,10 @@ router.post('/monthly-review/:reviewId/submit', authorizeRole(['client']), async
     const form = parseFormDefinition(review.definition);
     const errors = Object.assign({}, ...(form?.steps || []).map((step) => validateStep(step, answers, false)));
     if (Object.keys(errors).length) return res.status(400).json({ message: 'Συμπλήρωσε τα υποχρεωτικά πεδία.', errors });
+    const flags = computeMonthlyReviewFlags(answers);
     await connection.query(
-      `UPDATE monthly_reviews SET answers = ?, status = 'submitted', submitted_at = NOW() WHERE id = ?`,
-      [JSON.stringify(answers), reviewId],
+      `UPDATE monthly_reviews SET answers = ?, status = 'submitted', submitted_at = NOW(), flags = ? WHERE id = ?`,
+      [JSON.stringify(answers), JSON.stringify(flags), reviewId],
     );
     await logActivity(connection, {
       clientId: req.user.id, category: 'update', type: 'monthly_review.submitted', actor: 'client', actorUserId: req.user.id,
@@ -1419,7 +1515,7 @@ router.post('/monthly-review/:reviewId/submit', authorizeRole(['client']), async
       await notifyCoaches(connection, {
         clientId: req.user.id, type: 'monthly_review_submitted', title: 'Νέα μηνιαία ανασκόπηση',
         body: `${client?.full_name || client?.email || 'Πελάτης'} υπέβαλε τη μηνιαία ανασκόπησή του.`,
-        linkUrl: `/coach/monthly-reviews?reviewId=${reviewId}`,
+        linkUrl: `/coach/updates?tab=monthly&review=${reviewId}`,
       });
     } catch (notificationError) { console.error('Monthly review coach notification failed:', notificationError); }
     res.status(201).json({ submittedAt: new Date().toISOString() });
@@ -1886,24 +1982,81 @@ function monthlyReviewAnswers(form, answers) {
   })).filter((step) => step.answers.length > 0);
 }
 
+router.get('/monthly-reviews/counts', authorizeRole(['coach', 'admin', 'moderator']), async (req, res) => {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await ensureMonthlyReviewSchema(connection);
+    const rows = await fetchScopedMonthlyReviewRows(connection, req.user);
+    res.json({
+      pending: rows.filter((row) => row.status === 'submitted').length,
+      flagged: rows.filter((row) => row.status === 'submitted' && row.flags.length > 0).length,
+      reviewed: rows.filter((row) => row.status === 'reviewed' || row.status === 'replied').length,
+      missing: rows.filter((row) => row.status === 'expired').length,
+      all: rows.length,
+    });
+  } catch (error) {
+    console.error('Monthly review counts failed:', error);
+    res.status(500).json({ message: 'Δεν φορτώθηκαν οι μετρήσεις.' });
+  } finally { connection?.release(); }
+});
+
 router.get('/monthly-reviews', authorizeRole(['coach', 'admin', 'moderator']), async (req, res) => {
   let connection;
   try {
     connection = await pool.getConnection();
     await ensureMonthlyReviewSchema(connection);
-    const [rows] = await connection.query(
-      `SELECT review.id, review.client_id, review.cycle_no, review.period_start, review.period_end,
-              review.status, review.due_at, review.submitted_at, review.reviewed_at, review.coach_reply,
-              user.full_name AS client_name, user.email AS client_email, user.profile_photo AS client_photo
-       FROM monthly_reviews review INNER JOIN users user ON user.id = review.client_id
-       ORDER BY CASE review.status WHEN 'submitted' THEN 0 WHEN 'draft' THEN 1 WHEN 'open' THEN 2 WHEN 'reviewed' THEN 3 ELSE 4 END,
-                review.submitted_at DESC, review.period_end DESC`,
-    );
-    res.json(rows.map((row) => ({
-      id: row.id, clientId: row.client_id, cycleNo: row.cycle_no, periodStart: row.period_start, periodEnd: row.period_end,
-      status: row.status, dueAt: row.due_at, submittedAt: row.submitted_at, reviewedAt: row.reviewed_at,
-      coachReply: row.coach_reply, clientName: row.client_name, clientEmail: row.client_email, clientPhoto: row.client_photo,
-    })));
+    let rows = await fetchScopedMonthlyReviewRows(connection, req.user);
+
+    const filter = String(req.query.filter || 'pending');
+    if (filter === 'pending') rows = rows.filter((row) => row.status === 'submitted');
+    else if (filter === 'flagged') rows = rows.filter((row) => row.status === 'submitted' && row.flags.length > 0);
+    else if (filter === 'reviewed') rows = rows.filter((row) => row.status === 'reviewed' || row.status === 'replied');
+    else if (filter === 'missing') rows = rows.filter((row) => row.status === 'expired');
+    // filter === 'all' keeps every scoped row
+
+    const monthMatch = String(req.query.month || '').match(/^(\d{4})-(\d{2})$/);
+    if (monthMatch) {
+      const [, year, monthNum] = monthMatch;
+      rows = rows.filter((row) => {
+        const end = new Date(row.periodEnd);
+        return end.getUTCFullYear() === Number(year) && end.getUTCMonth() + 1 === Number(monthNum);
+      });
+    }
+    const q = String(req.query.q || '').trim().toLocaleLowerCase('el-GR');
+    if (q) rows = rows.filter((row) => `${row.clientName || ''} ${row.clientEmail || ''}`.toLocaleLowerCase('el-GR').includes(q));
+
+    // Red-flagged rows first, then amber, then the rest oldest-submission-first —
+    // the queue order a coach should work through (§2 of the spec).
+    rows.sort((a, b) => {
+      const tierDiff = flagTier(a.flags) - flagTier(b.flags);
+      if (tierDiff) return tierDiff;
+      return new Date(a.submittedAt || a.dueAt).getTime() - new Date(b.submittedAt || b.dueAt).getTime();
+    });
+
+    const total = rows.length;
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = 25;
+    const pageRows = rows.slice((page - 1) * limit, page * limit);
+
+    const items = await Promise.all(pageRows.map(async (row) => {
+      const [updates] = await connection.query(
+        `SELECT answers, score FROM weekly_updates WHERE client_id = ? AND status = 'submitted' AND week_start BETWEEN ? AND ? ORDER BY week_start ASC`,
+        [row.clientId, row.periodStart, row.periodEnd],
+      );
+      let workoutCount = 0;
+      try {
+        const [[workouts]] = await connection.query(
+          `SELECT COUNT(*) AS total FROM workout_logs WHERE client_id = ? AND completed_at IS NOT NULL AND DATE(completed_at) BETWEEN ? AND ?`,
+          [row.clientId, row.periodStart, row.periodEnd],
+        );
+        workoutCount = Number(workouts?.total || 0);
+      } catch { /* Workout history is optional for older data. */ }
+      const { answers, ...rest } = row;
+      return { ...rest, summary: monthlyReviewSummary(updates, workoutCount), satisfaction: monthlyReviewSatisfaction(answers) };
+    }));
+
+    res.json({ items, total, page, limit });
   } catch (error) {
     console.error('Monthly review list failed:', error);
     res.status(500).json({ message: 'Δεν φορτώθηκαν οι μηνιαίες ανασκοπήσεις.' });
@@ -1920,8 +2073,9 @@ router.get('/monthly-reviews/:reviewId', authorizeRole(['coach', 'admin', 'moder
        FROM monthly_reviews review
        INNER JOIN update_forms form ON form.id = review.form_version_id
        INNER JOIN users user ON user.id = review.client_id
-       WHERE review.id = ? LIMIT 1`,
-      [req.params.reviewId],
+       LEFT JOIN coach_clients coach_client ON coach_client.client_id = review.client_id AND coach_client.status = 'active'
+       WHERE review.id = ? AND (? <> 'coach' OR coach_client.coach_id = ?) LIMIT 1`,
+      [req.params.reviewId, req.user.role, req.user.id],
     );
     if (!review) return res.status(404).json({ message: 'Η μηνιαία ανασκόπηση δεν βρέθηκε.' });
     const [updates] = await connection.query(
@@ -1955,6 +2109,8 @@ router.get('/monthly-reviews/:reviewId', authorizeRole(['coach', 'admin', 'moder
         id: review.id, clientId: review.client_id, clientName: review.client_name, clientEmail: review.client_email, clientPhoto: review.client_photo,
         cycleNo: review.cycle_no, periodStart: review.period_start, periodEnd: review.period_end, status: review.status,
         dueAt: review.due_at, submittedAt: review.submitted_at, reviewedAt: review.reviewed_at, coachReply: review.coach_reply,
+        flags: parseJsonValue(review.flags, []),
+        satisfaction: monthlyReviewSatisfaction(answers),
         answers: monthlyReviewAnswers(form, answers),
       },
       summary: monthlyReviewSummary(updates, workoutCount),
@@ -1966,18 +2122,21 @@ router.get('/monthly-reviews/:reviewId', authorizeRole(['coach', 'admin', 'moder
   } finally { connection?.release(); }
 });
 
+// Marks the review checked with no reply attached. Sending a reply instead
+// goes through POST /monthly-reviews/:reviewId/reply, which sets 'replied'.
 router.put('/monthly-reviews/:reviewId/review', authorizeRole(['coach', 'admin', 'moderator']), async (req, res) => {
   let connection;
   try {
-    const reply = String(req.body?.coachReply || '').trim().slice(0, 5000);
     connection = await pool.getConnection();
     await ensureMonthlyReviewSchema(connection);
-    const [[review]] = await connection.query('SELECT id, client_id FROM monthly_reviews WHERE id = ? LIMIT 1', [req.params.reviewId]);
-    if (!review) return res.status(404).json({ message: 'Η μηνιαία ανασκόπηση δεν βρέθηκε.' });
-    await connection.query(
-      `UPDATE monthly_reviews SET coach_reply = ?, status = 'reviewed', reviewed_at = NOW() WHERE id = ?`,
-      [reply || null, review.id],
+    const [[review]] = await connection.query(
+      `SELECT review.id, review.client_id FROM monthly_reviews review
+       LEFT JOIN coach_clients coach_client ON coach_client.client_id = review.client_id AND coach_client.status = 'active'
+       WHERE review.id = ? AND (? <> 'coach' OR coach_client.coach_id = ?) LIMIT 1`,
+      [req.params.reviewId, req.user.role, req.user.id],
     );
+    if (!review) return res.status(404).json({ message: 'Η μηνιαία ανασκόπηση δεν βρέθηκε.' });
+    await connection.query(`UPDATE monthly_reviews SET status = 'reviewed', reviewed_at = NOW() WHERE id = ?`, [review.id]);
     await logActivity(connection, {
       clientId: review.client_id, category: 'update', type: 'monthly_review.reviewed', actor: 'coach', actorUserId: req.user.id,
       title: 'Αξιολογήθηκε μηνιαία ανασκόπηση', status: 'done', ref: { kind: 'update', id: review.id },
@@ -1985,14 +2144,94 @@ router.put('/monthly-reviews/:reviewId/review', authorizeRole(['coach', 'admin',
     try {
       await notifyUser(connection, review.client_id, {
         type: 'monthly_review_reviewed', title: 'Ο coach αξιολόγησε τη μηνιαία ανασκόπηση',
-        body: reply ? 'Υπάρχει νέα απάντηση από τον coach σου.' : 'Η μηνιαία ανασκόπησή σου αξιολογήθηκε.',
+        body: 'Η μηνιαία ανασκόπησή σου αξιολογήθηκε.',
         linkUrl: '/client/monthly-review',
       });
     } catch (notificationError) { console.error('Monthly review client notification failed:', notificationError); }
-    res.json({ status: 'reviewed', coachReply: reply || null, reviewedAt: new Date().toISOString() });
+    res.json({ status: 'reviewed', reviewedAt: new Date().toISOString() });
   } catch (error) {
     console.error('Monthly review review failed:', error);
     res.status(500).json({ message: 'Δεν αποθηκεύτηκε η αξιολόγηση.' });
+  } finally { connection?.release(); }
+});
+
+router.post('/monthly-reviews/:reviewId/reply', authorizeRole(['coach', 'admin', 'moderator']), async (req, res) => {
+  let connection;
+  try {
+    const message = String(req.body?.message || '').trim().slice(0, 5000);
+    if (!message) return res.status(400).json({ message: 'Γράψε ένα μήνυμα πριν την αποστολή.' });
+    connection = await pool.getConnection();
+    await ensureMonthlyReviewSchema(connection);
+    const [[review]] = await connection.query(
+      `SELECT review.id, review.client_id FROM monthly_reviews review
+       LEFT JOIN coach_clients coach_client ON coach_client.client_id = review.client_id AND coach_client.status = 'active'
+       WHERE review.id = ? AND (? <> 'coach' OR coach_client.coach_id = ?) LIMIT 1`,
+      [req.params.reviewId, req.user.role, req.user.id],
+    );
+    if (!review) return res.status(404).json({ message: 'Η μηνιαία ανασκόπηση δεν βρέθηκε.' });
+    await connection.query(
+      `UPDATE monthly_reviews SET coach_reply = ?, status = 'replied', reviewed_at = NOW() WHERE id = ?`,
+      [message, review.id],
+    );
+    await logActivity(connection, {
+      clientId: review.client_id, category: 'update', type: 'monthly_review.replied', actor: 'coach', actorUserId: req.user.id,
+      title: 'Στάλθηκε πλάνο επόμενου κύκλου', status: 'done', ref: { kind: 'update', id: review.id },
+    });
+    try {
+      await notifyUser(connection, review.client_id, {
+        type: 'monthly_review_reviewed', title: 'Ο coach απάντησε στη μηνιαία ανασκόπηση',
+        body: 'Υπάρχει νέα απάντηση από τον coach σου.',
+        linkUrl: '/client/monthly-review',
+      });
+    } catch (notificationError) { console.error('Monthly review reply notification failed:', notificationError); }
+    res.json({ status: 'replied', coachReply: message, reviewedAt: new Date().toISOString() });
+  } catch (error) {
+    console.error('Monthly review reply failed:', error);
+    res.status(500).json({ message: 'Δεν στάλθηκε η απάντηση.' });
+  } finally { connection?.release(); }
+});
+
+// Coach-triggered reminder for a review that expired without submission —
+// separate from the cron's automatic 2-days-before-due reminder, with its
+// own once-per-24h throttle via the 'coach_reminder' delivery row.
+router.post('/monthly-reviews/:reviewId/remind', authorizeRole(['coach', 'admin', 'moderator']), async (req, res) => {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await ensureMonthlyReviewSchema(connection);
+    const [[review]] = await connection.query(
+      `SELECT review.id, review.client_id, review.due_at, review.status FROM monthly_reviews review
+       LEFT JOIN coach_clients coach_client ON coach_client.client_id = review.client_id AND coach_client.status = 'active'
+       WHERE review.id = ? AND (? <> 'coach' OR coach_client.coach_id = ?) LIMIT 1`,
+      [req.params.reviewId, req.user.role, req.user.id],
+    );
+    if (!review) return res.status(404).json({ message: 'Η μηνιαία ανασκόπηση δεν βρέθηκε.' });
+    if (review.status !== 'expired') return res.status(409).json({ message: 'Η υπενθύμιση αφορά μόνο ανασκοπήσεις που δεν υποβλήθηκαν.' });
+    const [[lastReminder]] = await connection.query(
+      `SELECT created_at FROM monthly_review_deliveries WHERE review_id = ? AND delivery_type = 'coach_reminder' LIMIT 1`,
+      [review.id],
+    );
+    if (lastReminder && Date.now() - new Date(lastReminder.created_at).getTime() < 24 * 60 * 60 * 1000) {
+      return res.status(429).json({ message: 'Η υπενθύμιση στάλθηκε ήδη τις τελευταίες 24 ώρες.' });
+    }
+    await notifyUser(connection, review.client_id, {
+      type: 'monthly_review_reminder', title: 'Η μηνιαία ανασκόπησή σου δεν έχει υποβληθεί',
+      body: `Ο coach σου περιμένει την ανασκόπησή σου${review.due_at ? ` (έληξε ${new Intl.DateTimeFormat('el-GR', { day: 'numeric', month: 'long' }).format(new Date(review.due_at))})` : ''}.`,
+      linkUrl: '/client/monthly-review',
+    });
+    await connection.query(
+      `INSERT INTO monthly_review_deliveries (review_id, delivery_type) VALUES (?, 'coach_reminder')
+       ON DUPLICATE KEY UPDATE created_at = NOW()`,
+      [review.id],
+    );
+    await logActivity(connection, {
+      clientId: review.client_id, category: 'update', type: 'monthly_review.reminder_sent', actor: 'coach', actorUserId: req.user.id,
+      title: 'Στάλθηκε υπενθύμιση μηνιαίας ανασκόπησης', status: 'done', ref: { kind: 'update', id: review.id },
+    });
+    res.json({ sentAt: new Date().toISOString() });
+  } catch (error) {
+    console.error('Monthly review reminder failed:', error);
+    res.status(500).json({ message: 'Δεν στάλθηκε η υπενθύμιση.' });
   } finally { connection?.release(); }
 });
 
