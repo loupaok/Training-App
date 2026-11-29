@@ -284,6 +284,18 @@ function flagTier(flags) {
   return 2;
 }
 
+// Short Greek category label for a flag, used by the counts summary cards —
+// distinct from flag.label, which is the full per-review detail text.
+function flagCategory(flag) {
+  if (flag.type === 'goal') return 'στόχος';
+  if (flag.type === 'health') return 'υγεία';
+  if (flag.field === 'nutrition_satisfaction') return 'διατροφή';
+  if (flag.field === 'training_satisfaction') return 'προπόνηση';
+  if (flag.field === 'consistency_satisfaction') return 'συνέπεια';
+  if (flag.field === 'communication_satisfaction') return 'επικοινωνία';
+  return 'σημάνσεις';
+}
+
 // Shared by the counts endpoint and the list endpoint so both agree on exactly
 // which rows are in scope for this coach — only statuses the coach can act on.
 async function fetchScopedMonthlyReviewRows(connection, user) {
@@ -1996,12 +2008,30 @@ router.get('/monthly-reviews/counts', authorizeRole(['coach', 'admin', 'moderato
     connection = await pool.getConnection();
     await ensureMonthlyReviewSchema(connection);
     const rows = await fetchScopedMonthlyReviewRows(connection, req.user);
+    const pendingRows = rows.filter((row) => row.status === 'submitted');
+    const redPendingRows = pendingRows.filter((row) => row.flags.some((flag) => flag.level === 'red'));
+    const amberPendingRows = pendingRows.filter((row) => !row.flags.some((flag) => flag.level === 'red') && row.flags.some((flag) => flag.level === 'amber'));
+    const oldestPending = pendingRows.reduce((oldest, row) => {
+      const submittedAt = row.submittedAt ? new Date(row.submittedAt).getTime() : null;
+      if (submittedAt == null) return oldest;
+      return !oldest || submittedAt < oldest.time ? { time: submittedAt, value: row.submittedAt } : oldest;
+    }, null);
+    const topRedRow = redPendingRows[0];
+    const topRedFlag = topRedRow ? topRedRow.flags.find((flag) => flag.level === 'red') : null;
+    const amberCategories = [...new Set(
+      amberPendingRows.flatMap((row) => row.flags.filter((flag) => flag.level === 'amber').map(flagCategory)),
+    )];
     res.json({
-      pending: rows.filter((row) => row.status === 'submitted').length,
+      pending: pendingRows.length,
       flagged: rows.filter((row) => row.status === 'submitted' && row.flags.length > 0).length,
       reviewed: rows.filter((row) => row.status === 'reviewed' || row.status === 'replied').length,
       missing: rows.filter((row) => row.status === 'expired').length,
       all: rows.length,
+      oldestPendingSubmittedAt: oldestPending?.value || null,
+      redCount: redPendingRows.length,
+      amberCount: amberPendingRows.length,
+      topRedFlag: topRedRow ? { clientName: topRedRow.clientName || topRedRow.clientEmail, label: topRedFlag?.label || '' } : null,
+      amberCategories,
     });
   } catch (error) {
     console.error('Monthly review counts failed:', error);

@@ -26,7 +26,7 @@ type Satisfaction = { training: number | null; nutrition: number | null; consist
 type Summary = { weights: { first: number | null; last: number | null; delta: number | null }; updates: { completed: number; expected: number; averageScore: number | null }; workouts: { completed: number; planned: number | null } };
 type Review = {
   id: number; clientId: number; clientName: string; clientEmail: string; clientPhoto?: string | null;
-  planName?: string | null;
+  planName?: string | null; planDurationMonths?: number | null;
   cycleNo: number; periodStart: string; periodEnd: string; status: Status; dueAt: string;
   submittedAt?: string | null; reviewedAt?: string | null; coachReply?: string | null;
   flags: Flag[]; summary: Summary; satisfaction: Satisfaction;
@@ -34,8 +34,17 @@ type Review = {
 type Answer = { id: string; label: string; type: string; value: unknown };
 type AnswerStep = { id: string; title: string; answers: Answer[] };
 type Detail = { review: Review & { answers: AnswerStep[] }; summary: Summary; photos: Array<{ url: string; angle: string; week_start: string }> };
-type Counts = { pending: number; flagged: number; reviewed: number; missing: number; all: number };
+type Counts = {
+  pending: number; flagged: number; reviewed: number; missing: number; all: number;
+  oldestPendingSubmittedAt?: string | null; redCount: number; amberCount: number;
+  topRedFlag: { clientName: string; label: string } | null; amberCategories: string[];
+};
 type Filter = "pending" | "flagged" | "reviewed" | "missing" | "all";
+function planLabel(planName?: string | null, durationMonths?: number | null) {
+  if (!planName) return null;
+  const base = planName.replace(/\s*[·•]\s*\d+\s*μ(ή|η)ν(ας|ες)?\s*$/i, "").trim() || planName;
+  return durationMonths ? `${base} · ${durationMonths}μ` : base;
+}
 
 const filterTabs: Array<{ key: Filter; label: string }> = [
   { key: "pending", label: "Προς έλεγχο" },
@@ -97,6 +106,36 @@ function FlagBadges({ flags }: { flags: Flag[] }) {
 
 function Metric({ label, value, lime }: { label: string; value: string | number; lime?: boolean }) {
   return <div className={`rounded-[12px] p-2.5 ${lime ? "bg-accent text-accent-foreground" : "bg-muted"}`}><p className={`text-[10px] font-bold ${lime ? "text-black/70" : "text-muted-foreground"}`}>{label}</p><b className="mt-0.5 block text-[16px]">{value}</b></div>;
+}
+
+function StatCards({ counts }: { counts: Counts }) {
+  return <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+    <div className="rounded-[18px] bg-foreground px-4 py-3.5">
+      <p className="text-[11px] font-bold text-background/55">Προς έλεγχο</p>
+      <p className="mt-0.5 text-[26px] font-black italic leading-tight tracking-tight text-accent">{counts.pending}</p>
+      <p className="mt-0.5 truncate text-[11px] text-background/70">{counts.oldestPendingSubmittedAt ? `η παλαιότερη από ${date(counts.oldestPendingSubmittedAt)}` : "—"}</p>
+    </div>
+    <div className="rounded-[18px] border border-[#f3c4c0] bg-card px-4 py-3.5">
+      <p className="text-[11px] font-bold text-muted-foreground">Με κόκκινη σημάνση</p>
+      <p className="mt-0.5 text-[26px] font-black italic leading-tight tracking-tight text-[#b42318]">{counts.redCount}</p>
+      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{counts.topRedFlag ? `${counts.topRedFlag.clientName} · ${counts.topRedFlag.label}` : "—"}</p>
+    </div>
+    <div className="rounded-[18px] border bg-card px-4 py-3.5">
+      <p className="text-[11px] font-bold text-muted-foreground">Με κίτρινη σημάνση</p>
+      <p className="mt-0.5 text-[26px] font-black italic leading-tight tracking-tight">{counts.amberCount}</p>
+      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{counts.amberCategories.length ? counts.amberCategories.join(" · ") : "—"}</p>
+    </div>
+    <div className="rounded-[18px] border bg-card px-4 py-3.5">
+      <p className="text-[11px] font-bold text-muted-foreground">Δεν υποβλήθηκαν</p>
+      <p className="mt-0.5 text-[26px] font-black italic leading-tight tracking-tight">{counts.missing}</p>
+      <p className="mt-0.5 text-[11px] text-muted-foreground">έληξε η προθεσμία</p>
+    </div>
+    <div className="rounded-[18px] border bg-card px-4 py-3.5">
+      <p className="text-[11px] font-bold text-muted-foreground">Ελέγχθηκαν</p>
+      <p className="mt-0.5 text-[26px] font-black italic leading-tight tracking-tight">{counts.reviewed}</p>
+      <p className="mt-0.5 text-[11px] text-muted-foreground">σύνολο</p>
+    </div>
+  </div>;
 }
 
 function findAnswer(detail: Detail | null, id: string): Answer | undefined {
@@ -242,7 +281,7 @@ function ReviewSheet({ detail, loading, queueMode, index, total, onClose, onMove
 
 export function MonthlyReviewsInbox() {
   const [items, setItems] = useState<Review[]>([]);
-  const [counts, setCounts] = useState<Counts>({ pending: 0, flagged: 0, reviewed: 0, missing: 0, all: 0 });
+  const [counts, setCounts] = useState<Counts>({ pending: 0, flagged: 0, reviewed: 0, missing: 0, all: 0, redCount: 0, amberCount: 0, topRedFlag: null, amberCategories: [] });
   const [filter, setFilter] = useState<Filter>("pending");
   const [month, setMonth] = useState("");
   const [query, setQuery] = useState("");
@@ -330,8 +369,10 @@ export function MonthlyReviewsInbox() {
   return <div className="space-y-5">
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div><h1 className="text-2xl font-extrabold tracking-[-.5px]">Μηνιαίες ανασκοπήσεις</h1><p className="mt-1 text-sm text-muted-foreground">{counts.pending} προς έλεγχο · {counts.flagged} με σημάνσεις</p></div>
-      <Button className="h-11 rounded-full bg-accent px-5 font-extrabold text-accent-foreground" disabled={!queue.length} onClick={() => queue[0] && open(queue[0], true)}><ClipboardCheck className="mr-2 h-4 w-4" />Ξεκίνα έλεγχο</Button>
+      <Button className="h-11 rounded-full bg-accent px-5 font-extrabold text-accent-foreground" disabled={!counts.pending} onClick={() => { const first = queue.find((item) => item.status === "submitted"); if (first) open(first, true); else setFilter("pending"); }}><ClipboardCheck className="mr-2 h-4 w-4" />Ξεκίνα έλεγχο{counts.pending > 0 ? ` · ${counts.pending}` : ""}</Button>
     </header>
+
+    <StatCards counts={counts} />
 
     <div className="flex flex-wrap items-center gap-2">
       <div className="flex flex-wrap gap-1 rounded-full bg-muted p-1">
@@ -358,7 +399,7 @@ export function MonthlyReviewsInbox() {
             <UserAvatar initials={getInitials(item.clientName || item.clientEmail)} photoUrl={item.clientPhoto} size="h-8 w-8 shrink-0" />
             <div className="min-w-0">
               <b className="block truncate text-[14px]">{item.clientName || item.clientEmail}</b>
-              {item.planName && <small className="block truncate text-[11px] text-muted-foreground">{item.planName}</small>}
+              {item.planName && <small className="block truncate text-[11px] text-muted-foreground">{planLabel(item.planName, item.planDurationMonths)}</small>}
             </div>
           </div>
           <div className="flex flex-col"><b className="text-[13px]">{item.cycleNo}ος μήνας</b><small className="text-[11px] text-muted-foreground">{date(item.periodStart)} – {date(item.periodEnd)}</small></div>
