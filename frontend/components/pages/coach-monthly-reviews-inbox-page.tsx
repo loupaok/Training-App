@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { Bell, Check, ChevronLeft, ChevronRight, ClipboardCheck, Search, Send, X } from "lucide-react";
+import { AlertTriangle, Bell, Check, ChevronLeft, ChevronRight, ClipboardCheck, Play, Search, Send, X } from "lucide-react";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,10 @@ import { getInitials } from "@/lib/media";
 type Status = "submitted" | "reviewed" | "replied" | "expired";
 type FlagLevel = "red" | "amber";
 type Flag = { type: string; level: FlagLevel; label: string; field: string; commentField: string };
-type Satisfaction = { training: number | null; nutrition: number | null; consistency: number | null; communication: number | null };
+type Satisfaction = {
+  training: number | null; nutrition: number | null; consistency: number | null; communication: number | null;
+  trainingLabel?: string | null; nutritionLabel?: string | null; consistencyLabel?: string | null; communicationLabel?: string | null;
+};
 type Summary = { weights: { first: number | null; last: number | null; delta: number | null }; updates: { completed: number; expected: number; averageScore: number | null }; workouts: { completed: number; planned: number | null } };
 type Review = {
   id: number; clientId: number; clientName: string; clientEmail: string; clientPhoto?: string | null;
@@ -57,8 +60,15 @@ const statusText: Record<Status, string> = { submitted: "Προς έλεγχο",
 const statusClass: Record<Status, string> = { submitted: "bg-accent text-accent-foreground", reviewed: "bg-muted text-muted-foreground", replied: "bg-foreground text-accent", expired: "bg-[#fdecec] text-[#b42318]" };
 const monthFormatter = new Intl.DateTimeFormat("el-GR", { month: "long", year: "numeric" });
 const shortDateFormatter = new Intl.DateTimeFormat("el-GR", { day: "numeric", month: "short" });
+const timeFormatter = new Intl.DateTimeFormat("el-GR", { hour: "2-digit", minute: "2-digit" });
 
 function date(value?: string | null) { return value ? shortDateFormatter.format(new Date(value)) : "—"; }
+function dateTimeLabel(value?: string | null) {
+  if (!value) return "—";
+  const diffDays = Math.round((Date.now() - new Date(value).getTime()) / 86_400_000);
+  const day = diffDays <= 0 ? "σήμερα" : diffDays === 1 ? "χθες" : date(value);
+  return `${day} ${timeFormatter.format(new Date(value))}`;
+}
 function relativeOrDate(value?: string | null) {
   if (!value) return "—";
   const diffDays = Math.round((Date.now() - new Date(value).getTime()) / 86_400_000);
@@ -188,49 +198,56 @@ function ReviewSheet({ detail, loading, queueMode, index, total, onClose, onMove
 
   return <Sheet open={Boolean(detail) || loading} onOpenChange={(open) => !open && onClose()}>
     <SheetContent className="w-full overflow-y-auto border-0 p-0 sm:max-w-[580px]">
-      <div className="sticky top-0 z-10 flex items-start gap-3 border-b bg-card px-6 py-5">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            {index >= 0 && total > 0 && <Badge className="h-6 rounded-full bg-foreground px-2.5 text-[11px] font-extrabold text-accent">{queueMode ? "Έλεγχος · " : ""}{index + 1} / {total}</Badge>}
-          </div>
-          <h2 className="mt-1 text-[19px] font-extrabold tracking-[-.3px]">Μηνιαία ανασκόπηση{review ? ` · ${review.clientName || review.clientEmail}` : ""}</h2>
-          <p className="mt-0.5 truncate text-[12px] text-muted-foreground">{review ? `${review.cycleNo}ος μήνας · υποβλήθηκε ${date(review.submittedAt)}` : ""}</p>
+      <div className="sticky top-0 z-10 flex flex-col gap-3 border-b bg-card px-6 py-4">
+        <div className="flex items-center gap-2">
+          {index >= 0 && total > 0 && <Badge className="h-6 rounded-full bg-foreground px-2.5 text-[11px] font-extrabold text-accent"><Play className="mr-1 h-2.5 w-2.5 fill-current" />{queueMode ? "Έλεγχος · " : ""}{index + 1} / {total}</Badge>}
+          <div className="flex-1" />
+          {total > 1 && <>
+            <Button variant="outline" size="icon" className="h-[34px] w-[34px] rounded-full" disabled={index <= 0} onClick={() => onMove(-1)}><ChevronLeft className="h-4 w-4" /></Button>
+            <Button variant="outline" size="icon" className="h-[34px] w-[34px] rounded-full" disabled={index >= total - 1} onClick={() => onMove(1)}><ChevronRight className="h-4 w-4" /></Button>
+          </>}
+          <Button variant="outline" size="icon" className="h-[34px] w-[34px] rounded-full" onClick={onClose}><X className="h-4 w-4" /></Button>
         </div>
-        {total > 1 && <div className="flex items-center gap-1">
-          <Button variant="outline" size="icon" className="h-9 w-9 rounded-full" disabled={index <= 0} onClick={() => onMove(-1)}><ChevronLeft className="h-4 w-4" /></Button>
-          <Button variant="outline" size="icon" className="h-9 w-9 rounded-full" disabled={index >= total - 1} onClick={() => onMove(1)}><ChevronRight className="h-4 w-4" /></Button>
+        {review && <div className="flex items-center gap-3">
+          <UserAvatar initials={getInitials(review.clientName || review.clientEmail)} photoUrl={review.clientPhoto} size="h-[34px] w-[34px] shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[19px] font-extrabold tracking-[-.3px]">{review.clientName || review.clientEmail}</p>
+            <p className="mt-0.5 truncate text-[12px] text-muted-foreground">Μηνιαία ανασκόπηση · {review.cycleNo}ος μήνας · υποβλήθηκε {dateTimeLabel(review.submittedAt)}</p>
+          </div>
+          <Link href={`/clients/${review.clientId}`} className="shrink-0 text-[12px] font-extrabold hover:underline">Καρτέλα πελάτη ↗</Link>
         </div>}
-        <Button variant="outline" size="icon" className="h-9 w-9 rounded-full" onClick={onClose}><X className="h-4 w-4" /></Button>
       </div>
 
       {loading || !detail ? <div className="space-y-4 p-6"><Skeleton className="h-20 w-full" /><Skeleton className="h-32 w-full" /><Skeleton className="h-48 w-full" /></div> : <div className="space-y-5 px-6 py-5">
-        <div className="flex items-center justify-between gap-2">
-          <Link href={`/clients/${review?.clientId}`} className="text-[12px] font-extrabold hover:underline">Καρτέλα πελάτη ↗</Link>
-        </div>
         {review && review.flags.length > 0 && <div className="flex flex-col gap-2">{review.flags.map((flag, index) => {
           const comment = findAnswer(detail, flag.commentField);
           const commentText = comment && typeof comment.value === "string" && comment.value.trim() ? comment.value.trim() : null;
           return <div key={index} className={`flex items-start gap-2 rounded-xl px-3 py-2.5 text-[12px] ${flag.level === "red" ? "bg-[#fdecec] text-[#8a1c12]" : "bg-[#fff4dc] text-[#5c3c00]"}`}>
-            <span className="mt-0.5">⚠</span>
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span><b>{flag.label}</b>{commentText ? <> · «{commentText}»</> : null}</span>
           </div>;
         })}</div>}
         <div className="grid grid-cols-4 gap-2">
           <Metric label="Βάρος κύκλου" value={delta == null ? "—" : `${delta > 0 ? "+" : ""}${delta} kg`} lime />
           <Metric label="Μ.ό. σκορ" value={detail.summary.updates.averageScore ?? "—"} />
-          <Metric label="Updates" value={`${detail.summary.updates.completed}/${detail.summary.updates.expected}`} />
-          <Metric label="Προπονήσεις" value={detail.summary.workouts.planned ? `${detail.summary.workouts.completed}/${detail.summary.workouts.planned}` : detail.summary.workouts.completed} />
+          <Metric label="Updates" value={`${detail.summary.updates.completed} / ${detail.summary.updates.expected}`} />
+          <Metric label="Προπονήσεις" value={detail.summary.workouts.planned ? `${detail.summary.workouts.completed} / ${detail.summary.workouts.planned}` : detail.summary.workouts.completed} />
         </div>
 
         <section>
           <p className="mb-2 text-[11px] font-extrabold tracking-[.8px] text-muted-foreground">ΙΚΑΝΟΠΟΙΗΣΗ</p>
           <div className="flex flex-col gap-3 rounded-[14px] border p-3">
-            {[["training", "Προπονητικό πλάνο"], ["nutrition", "Διατροφικό πλάνο"], ["consistency", "Δική σου συνέπεια"]].map(([key, label]) => {
-              const value = review?.satisfaction[key as keyof Satisfaction];
+            {[["training", "Προπονητικό πλάνο"], ["nutrition", "Διατροφικό πλάνο"], ["consistency", "Συνέπεια πελάτη"], ["communication", "Επικοινωνία & καθοδήγηση"]].map(([key, label]) => {
+              const value = review?.satisfaction[key as keyof Satisfaction] as number | null | undefined;
+              const scoreLabel = review?.satisfaction[`${key}Label` as keyof Satisfaction] as string | null | undefined;
               const comment = findAnswer(detail, `${key}_satisfaction_comment`);
               const commentText = comment && typeof comment.value === "string" && comment.value.trim() ? comment.value.trim() : null;
               return <div key={key} className="flex flex-col gap-1">
-                <div className="flex items-center gap-2"><span className="flex-1 text-[13px] font-bold">{label}</span><span className="flex gap-0.5">{Array.from({ length: 5 }, (_, index) => <i key={index} className={`h-2 w-4 rounded-sm ${value != null && index < value ? satisfactionTone(value) : "bg-muted"}`} />)}</span></div>
+                <div className="flex items-center gap-2.5">
+                  <span className="flex-1 text-[13px] font-bold">{label}</span>
+                  <span className="flex gap-0.5">{Array.from({ length: 5 }, (_, index) => <i key={index} className={`h-2 w-4 rounded-sm ${value != null && index < value ? satisfactionTone(value) : "bg-muted"}`} />)}</span>
+                  <b className="w-28 shrink-0 text-right text-[12px]">{scoreLabel || "—"}</b>
+                </div>
                 {commentText && <p className="rounded-lg bg-muted px-2.5 py-1.5 text-[12px] text-muted-foreground">«{commentText}»</p>}
               </div>;
             })}
@@ -241,10 +258,11 @@ function ReviewSheet({ detail, loading, queueMode, index, total, onClose, onMove
           <p className="mb-2 text-[11px] font-extrabold tracking-[.8px] text-muted-foreground">ΣΤΟΧΟΣ &amp; ΕΣΤΙΑΣΗ</p>
           <div className="flex flex-col gap-3 rounded-[14px] border p-3 text-[13px]">
             <div><span className="text-[12px] text-muted-foreground">Στόχος</span><p className="font-bold">{findAnswer(detail, "goal_unchanged")?.value === false ? answerText(findAnswer(detail, "new_goal")?.value) : "Ίδιος στόχος"}</p></div>
-            <div className="flex flex-wrap gap-1.5"><span className="w-full text-[12px] text-muted-foreground">Εστίαση</span>{[findAnswer(detail, "training_focus"), findAnswer(detail, "nutrition_focus")].flatMap((answer) => {
+            <div className="flex flex-wrap gap-1.5"><span className="w-full text-[12px] text-muted-foreground">Εστίαση</span>{([["training_focus", "Προπόνηση"], ["nutrition_focus", "Διατροφή"]] as const).flatMap(([id, category]) => {
+              const answer = findAnswer(detail, id);
               const value = answer?.value as { chips?: string[] } | string[] | undefined;
               const chips = Array.isArray(value) ? value : value?.chips || [];
-              return chips.map((chip, index) => <Badge key={`${answer?.id}-${index}`} className="h-6 rounded-full bg-muted px-2.5 text-[11px] font-bold text-foreground">{chip}</Badge>);
+              return chips.map((chip, index) => <Badge key={`${id}-${index}`} className="h-6 rounded-full bg-muted px-2.5 text-[11px] font-bold text-foreground">{category} · {chip}</Badge>);
             })}</div>
             <div><span className="text-[12px] text-muted-foreground">Προτεραιότητα επόμενου κύκλου</span><p className="mt-1 inline-block rounded-md bg-[#f1fbd6] px-2 py-1 font-bold">{answerText(findAnswer(detail, "next_cycle_priority")?.value)}</p></div>
           </div>

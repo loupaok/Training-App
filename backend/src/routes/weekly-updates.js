@@ -270,11 +270,16 @@ export function computeMonthlyReviewFlags(answers) {
 
 function monthlyReviewSatisfaction(answers) {
   const communication = chipValues(answers?.communication_satisfaction)[0];
+  const training = Number.isFinite(Number(answers?.training_satisfaction)) ? Number(answers.training_satisfaction) : null;
+  const nutrition = Number.isFinite(Number(answers?.nutrition_satisfaction)) ? Number(answers.nutrition_satisfaction) : null;
+  const consistency = Number.isFinite(Number(answers?.consistency_satisfaction)) ? Number(answers.consistency_satisfaction) : null;
   return {
-    training: Number.isFinite(Number(answers?.training_satisfaction)) ? Number(answers.training_satisfaction) : null,
-    nutrition: Number.isFinite(Number(answers?.nutrition_satisfaction)) ? Number(answers.nutrition_satisfaction) : null,
-    consistency: Number.isFinite(Number(answers?.consistency_satisfaction)) ? Number(answers.consistency_satisfaction) : null,
+    training, nutrition, consistency,
     communication: communicationSatisfactionScore[communication] ?? null,
+    trainingLabel: training ? satisfactionScaleLabels[training - 1] : null,
+    nutritionLabel: nutrition ? satisfactionScaleLabels[nutrition - 1] : null,
+    consistencyLabel: consistency ? satisfactionScaleLabels[consistency - 1] : null,
+    communicationLabel: communication || null,
   };
 }
 
