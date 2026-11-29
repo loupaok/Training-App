@@ -136,65 +136,25 @@ export function CoachSidebar({ user, logout, collapsed, onToggle }: CoachSidebar
             const Icon = section.icon;
 
             if (section.children) {
-              // coachOrAdminOnly groups (Templates, Settings, Management) are already
-              // excluded above when the viewer can't see them — nothing extra to check
-              // here, and a blanket check would wrongly hide a plain section (like
-              // Updates) that has no such restriction but happens to have children.
+              if (!canSeeCoachSettings && !(section.key === "management" && canSendAnnouncements)) return null;
               const isOpen = openSections.has(section.key);
               return (
                 <div key={section.key}>
-                  <div
+                  <button
+                    type="button"
+                    onClick={() => toggleSection(section.key)}
+                    title={collapsed ? section.label : undefined}
                     className={cn(
-                      "flex h-11 w-full items-center gap-1 rounded-xl text-sm font-semibold text-[#c8c8c8] transition-colors",
-                      collapsed && "justify-center",
+                      "flex h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold text-[#c8c8c8] transition-colors hover:bg-[var(--sp-black-2)] hover:text-white",
+                      collapsed && "justify-center px-0",
                     )}
                   >
-                    {section.path ? (
-                      <Link
-                        href={section.path}
-                        title={collapsed ? section.label : undefined}
-                        className={cn(
-                          "relative flex h-11 flex-1 items-center gap-3 rounded-xl px-3 transition-colors hover:bg-[var(--sp-black-2)] hover:text-white",
-                          collapsed && "justify-center px-0",
-                          active && "bg-accent text-accent-foreground",
-                        )}
-                      >
-                        {Icon && <Icon className="size-4 shrink-0" />}
-                        {!collapsed && <span className="flex-1 truncate text-left">{section.label}</span>}
-                        {!collapsed && section.key === "updates" && unreadUpdates > 0 && (
-                          <Badge className="h-5 min-w-5 shrink-0 justify-center rounded-full bg-accent px-1.5 text-[10px] font-bold text-accent-foreground hover:bg-accent">
-                            {unreadUpdates}
-                          </Badge>
-                        )}
-                        {collapsed && section.key === "updates" && unreadUpdates > 0 && (
-                          <span className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full border-2 border-[var(--sp-black)] bg-accent" aria-label={`${unreadUpdates} unread updates`} />
-                        )}
-                      </Link>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => toggleSection(section.key)}
-                        title={collapsed ? section.label : undefined}
-                        className={cn(
-                          "flex h-11 flex-1 items-center gap-3 rounded-xl px-3 transition-colors hover:bg-[var(--sp-black-2)] hover:text-white",
-                          collapsed && "justify-center px-0",
-                        )}
-                      >
-                        {Icon && <Icon className="size-4 shrink-0" />}
-                        {!collapsed && <span className="flex-1 truncate text-left">{section.label}</span>}
-                      </button>
-                    )}
+                    {Icon && <Icon className="size-4 shrink-0" />}
+                    {!collapsed && <span className="flex-1 truncate text-left">{section.label}</span>}
                     {!collapsed && (
-                      <button
-                        type="button"
-                        onClick={() => toggleSection(section.key)}
-                        aria-label={isOpen ? `Σύμπτυξη ${section.label}` : `Ανάπτυξη ${section.label}`}
-                        className="flex h-11 w-8 shrink-0 items-center justify-center rounded-xl text-[#c8c8c8] transition-colors hover:bg-[var(--sp-black-2)] hover:text-white"
-                      >
-                        <ChevronDown className={cn("size-4 shrink-0 transition-transform", isOpen && "rotate-180")} />
-                      </button>
+                      <ChevronDown className={cn("size-4 shrink-0 transition-transform", isOpen && "rotate-180")} />
                     )}
-                  </div>
+                  </button>
                   {!collapsed && isOpen && (
                     <div className="ml-4 mt-1 flex flex-col gap-1 border-l border-white/10 pl-3">
                       {section.children
