@@ -7,6 +7,7 @@ Use this checklist before every production launch. Do not store credentials, dum
 - [ ] Create production `backend/.env` and `frontend/.env.local` from the example files.
 - [ ] Generate new, unique `JWT_SECRET`, SMTP settings encryption, and Discord settings encryption secrets.
 - [ ] Configure `FRONTEND_URL` and `CORS_ORIGINS` with only the live HTTPS domains.
+- [ ] Configure `NEXT_PUBLIC_APP_URL` in the landing environment with the live client-app URL, so the installation CTA opens the correct PWA origin.
 - [ ] Set `TRUST_PROXY=1` behind the hosting proxy and enable HTTPS redirects at the proxy.
 - [ ] Use a dedicated MariaDB user with only the application's required privileges.
 - [ ] Confirm uploads are stored outside the public source repository and are backed up.
@@ -14,6 +15,8 @@ Use this checklist before every production launch. Do not store credentials, dum
 ## Security checks
 
 - [ ] Verify security headers, CSP, CORS, rate limits, and upload limits in production.
+- [ ] Verify private upload access as the owner, assigned coach, a different coach, and an unauthenticated visitor for progress, onboarding, payment-proof, document, and legacy weekly-update paths.
+- [ ] Add server-side image normalization (including EXIF/GPS removal) before storing newly uploaded client photos.
 - [ ] Resolve or formally accept every production dependency vulnerability reported by `npm audit`; do not launch with unresolved critical findings.
 - [ ] Confirm only administrators can upload SVG assets; test invalid image uploads are rejected.
 - [ ] Change or remove demo/test accounts and rotate their credentials.

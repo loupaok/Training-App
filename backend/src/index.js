@@ -116,7 +116,7 @@ app.use(express.urlencoded({ extended: true, limit: bodyLimit }));
 // Progress photos, onboarding documents and payment proofs contain personal
 // data. Keep the public media library (branding, exercises and foods) public,
 // but require the owning client or a coach/admin for these private folders.
-function authorizePrivateUpload(req, res, next) {
+async function authorizePrivateUpload(req, res, next) {
   let relativePath;
   try {
     relativePath = decodeURIComponent(req.path || '')
@@ -131,14 +131,27 @@ function authorizePrivateUpload(req, res, next) {
     return res.status(400).json({ message: 'Invalid upload path' });
   }
 
-  const privatePath = /^(?:media\/progress|payments|onboarding)\/(\d+)\//.exec(relativePath);
+  // Keep every client-owned upload behind the same authorization boundary.
+  // Public branding, food and exercise media intentionally do not match here.
+  const privatePath = /^(?:media\/(?:progress|documents)|payments|onboarding|weekly-updates)\/(\d+)\//.exec(relativePath);
   if (!privatePath) return next();
 
-  return authenticateToken(req, res, () => {
+  return authenticateToken(req, res, async () => {
     const ownerId = Number(privatePath[1]);
-    const canAccess = ['admin', 'coach'].includes(req.user?.role) || req.user?.id === ownerId;
-    if (!canAccess) return res.status(403).json({ message: 'You do not have access to this file' });
-    return next();
+    if (req.user?.role === 'admin' || req.user?.id === ownerId) return next();
+    if (req.user?.role !== 'coach') return res.status(403).json({ message: 'You do not have access to this file' });
+
+    try {
+      const [[assignment]] = await pool.query(
+        "SELECT id FROM coach_clients WHERE coach_id = ? AND client_id = ? AND status = 'active' LIMIT 1",
+        [req.user.id, ownerId],
+      );
+      if (!assignment) return res.status(403).json({ message: 'You do not have access to this file' });
+      return next();
+    } catch (error) {
+      console.error('Private upload authorization failed:', error);
+      return res.status(500).json({ message: 'Could not authorize file access' });
+    }
   });
 }
 

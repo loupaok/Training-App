@@ -5,6 +5,11 @@ import { Providers } from "./providers";
 export const metadata: Metadata = {
   title: "SP Team",
   description: "Πλατφόρμα coaching SP Team",
+  manifest: "/manifest.webmanifest",
+  applicationName: "SP Team Coaching",
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "SP Team" },
+  icons: { apple: "/icons/sp-team-app-apple-touch.png" },
+  formatDetection: { telephone: false },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

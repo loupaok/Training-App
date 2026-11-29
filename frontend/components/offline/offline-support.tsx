@@ -9,7 +9,7 @@ export function OfflineSupport() {
   const { user } = useAuth()
 
   useEffect(() => {
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js?v=2").catch(() => {})
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js?v=5").catch(() => {})
   }, [])
 
   useEffect(() => {

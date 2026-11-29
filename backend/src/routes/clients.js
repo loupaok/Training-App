@@ -1989,6 +1989,18 @@ router.post('/me/billing-proof', authorizeRole(['client']), (req, res, next) => 
     return res.status(400).json({ message: 'Payment proof required' });
   }
 
+  // Images are decoded by Sharp before being trusted, then rewritten as WebP.
+  // This strips EXIF/GPS metadata and rejects a file that merely claims to be
+  // an image through its extension or MIME type. PDF proofs remain unchanged.
+  if (req.file.mimetype !== 'application/pdf') {
+    try {
+      await optimizeUploadedImage(req.file, { maxWidth: 1600, quality: 82 });
+    } catch {
+      try { fs.unlinkSync(req.file.path); } catch { /* best-effort cleanup */ }
+      return res.status(400).json({ message: 'Invalid payment proof image' });
+    }
+  }
+
   const proofUrl = req.file.path.replace(/\\/g, '/');
   const connection = await pool.getConnection();
 
@@ -3051,6 +3063,8 @@ router.get('/:id/progress', authorizeRole(['coach', 'admin', 'moderator']), asyn
   try {
     const clientId = Number(req.params.id);
     const range = ['4w', '3m', 'all'].includes(String(req.query.range)) ? String(req.query.range) : '4w';
+    const requestedFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || '')) ? String(req.query.from) : null;
+    const requestedTo = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || '')) ? String(req.query.to) : null;
     const access = await canAccessClientActivity(connection, req.user, clientId);
     if (!access.allowed) return res.status(access.status).json({ message: access.message });
 
@@ -3107,7 +3121,7 @@ router.get('/:id/progress', authorizeRole(['coach', 'admin', 'moderator']), asyn
       [clientId]
     );
     const [[onboarding]] = await connection.query(
-      'SELECT weight_kg, update_day, completed_at, created_at FROM client_onboarding WHERE client_id = ? LIMIT 1',
+      'SELECT update_day, completed_at, created_at FROM client_onboarding WHERE client_id = ? LIMIT 1',
       [clientId]
     );
     const [[schedule]] = await connection.query(
@@ -3118,12 +3132,14 @@ router.get('/:id/progress', authorizeRole(['coach', 'admin', 'moderator']), asyn
     const registrationDate = dateOnly(onboarding?.completed_at || onboarding?.created_at || profile?.created_at) || dateOnly(new Date());
     const today = dateOnly(new Date());
     const currentMonday = mondayFor(today);
-    const rangeStart = range === '4w'
+    const rangeStart = requestedFrom || (range === '4w'
       ? addDays(currentMonday, -21)
       : range === '3m'
         ? addMonths(new Date(`${today}T12:00:00Z`), -3)
-        : registrationDate;
+        : registrationDate);
     const startDate = dateOnly(rangeStart) || registrationDate;
+    const endDate = requestedTo && requestedTo < today ? requestedTo : today;
+    const endMonday = mondayFor(endDate);
     const scheduledDay = Math.min(6, Math.max(1, Number(schedule?.day_of_week ?? onboarding?.update_day ?? 1)));
 
     const [updateRows] = await connection.query(
@@ -3174,10 +3190,12 @@ router.get('/:id/progress', authorizeRole(['coach', 'admin', 'moderator']), asyn
     };
 
     const submittedByMonday = new Map();
-    const measurementsByKey = { waist: [], chest: [], hips: [], arm: [], bodyFat: [] };
     for (const row of updateRows) {
       const answers = json(row.answers, {});
       const definition = json(row.form_definition, {});
+      const coachAnswers = (definition?.steps || []).flatMap((step) => (step.questions || [])
+        .filter((question) => answers[question.id] !== undefined && answers[question.id] !== null && answers[question.id] !== '')
+        .map((question) => ({ step: step.title || 'Update', label: question.label || question.shortLabel || question.id, type: question.type || 'text', value: answers[question.id] })));
       const weight = number(valueFor(answers, definition, ['weight_kg', 'weight'], ['βαρ']));
       const ratings = {
         diet: number(valueFor(answers, definition, ['diet_score', 'nutrition_score'], ['συνεπης', 'διατροφ'])),
@@ -3203,23 +3221,13 @@ router.get('/:id/progress', authorizeRole(['coach', 'admin', 'moderator']), asyn
         ratings,
         photos: updatePhotos,
         note: textFor(answers, definition),
+        answers: coachAnswers,
         onTime: row.on_time === null || row.on_time === undefined ? null : Boolean(row.on_time),
       });
-      const measurementSources = [
-        ['waist', ['waist_cm'], ['μεση']],
-        ['chest', ['chest_cm'], ['στηθ']],
-        ['hips', ['hips_cm'], ['γοφ']],
-        ['arm', ['arm_cm', 'arms_cm'], ['μπρατ']],
-        ['bodyFat', ['body_fat_pct', 'body_fat'], ['λιποσ', 'λιπους']],
-      ];
-      for (const [key, ids, labels] of measurementSources) {
-        const value = number(valueFor(answers, definition, ids, labels));
-        if (value !== null) measurementsByKey[key].push({ date: dateOnly(row.submitted_at), value });
-      }
     }
 
     const [initialRows] = await connection.query(
-      `SELECT id, submitted_at, weight_kg, body_fat_pct, waist_cm, hips_cm, chest_cm
+      `SELECT id, submitted_at, weight_kg
        FROM progress_updates WHERE client_id = ? ORDER BY submitted_at ASC, id ASC LIMIT 1`,
       [clientId]
     );
@@ -3240,7 +3248,7 @@ router.get('/:id/progress', authorizeRole(['coach', 'admin', 'moderator']), asyn
     } catch (error) {
       if (error.code !== 'ER_NO_SUCH_TABLE') throw error;
     }
-    const registrationWeight = number(initialProgress?.weight_kg) ?? number(onboarding?.weight_kg) ?? number(profile?.weight_kg) ?? registration.weightKg;
+    const registrationWeight = number(initialProgress?.weight_kg) ?? number(profile?.weight_kg) ?? registration.weightKg;
     const registrationPhotos = [...initialProgressPhotos, ...intakeFiles].map((file) => ({
       id: `registration-${file.id}`,
       url: file.photo_url || file.file_url,
@@ -3250,11 +3258,6 @@ router.get('/:id/progress', authorizeRole(['coach', 'admin', 'moderator']), asyn
       source: 'registration',
       updateId: null,
     }));
-    for (const [key, column] of [['waist', 'waist_cm'], ['chest', 'chest_cm'], ['hips', 'hips_cm'], ['bodyFat', 'body_fat_pct']]) {
-      const value = number(initialProgress?.[column]);
-      if (value !== null) measurementsByKey[key].unshift({ date: registrationDate, value, registration: true });
-    }
-
     const weeks = [{
       date: registrationDate,
       status: 'reg',
@@ -3267,14 +3270,14 @@ router.get('/:id/progress', authorizeRole(['coach', 'admin', 'moderator']), asyn
       submittedAt: initialProgress?.submitted_at || onboarding?.completed_at || null,
     }];
     const firstDueMonday = mondayFor(startDate > registrationDate ? startDate : registrationDate);
-    for (let weekStart = firstDueMonday; weekStart <= currentMonday; weekStart = addDays(weekStart, 7)) {
+    for (let weekStart = firstDueMonday; weekStart <= endMonday; weekStart = addDays(weekStart, 7)) {
       const dueDate = addDays(weekStart, scheduledDay - 1);
       const submitted = submittedByMonday.get(weekStart);
       if (submitted) {
         const submittedDate = dateOnly(submitted.submittedAt);
         const isLate = submitted.onTime === false || (submitted.onTime === null && submittedDate > dueDate);
         weeks.push({ date: dueDate, status: isLate ? 'late' : 'on', ...submitted });
-      } else if (dueDate < today) {
+      } else if (dueDate < today && dueDate <= endDate) {
         weeks.push({ date: dueDate, status: 'miss', weight: null, score: null, ratings: {}, photos: [], note: null, updateId: null, submittedAt: null });
       }
     }
@@ -3282,25 +3285,39 @@ router.get('/:id/progress', authorizeRole(['coach', 'admin', 'moderator']), asyn
     // schedule/registration record instead of silently dropping real history.
     for (const [weekStart, submitted] of submittedByMonday) {
       const dueDate = addDays(weekStart, scheduledDay - 1);
-      if (dueDate >= startDate && !weeks.some((week) => week.updateId === submitted.updateId)) {
+      if (dueDate >= startDate && dueDate <= endDate && !weeks.some((week) => week.updateId === submitted.updateId)) {
         weeks.push({ date: dueDate, status: submitted.onTime === false ? 'late' : 'on', ...submitted });
       }
     }
     weeks.sort((a, b) => String(a.date).localeCompare(String(b.date)));
 
-    const visibleWeeks = weeks.filter((week) => week.status === 'reg' || week.date >= startDate);
-    const allPhotos = visibleWeeks.flatMap((week) => week.photos || []);
+    const visibleWeeks = weeks.filter((week) => week.status === 'reg' || (week.date >= startDate && week.date <= endDate));
+    // Photo comparison is intentionally independent from the selected chart
+    // period: any available registration or submitted-update photo can be
+    // picked for a before/after comparison.
+    const allPhotos = [
+      ...registrationPhotos,
+      ...[...submittedByMonday.values()].flatMap((update) => update.photos || []),
+    ].sort((a, b) => String(a.date).localeCompare(String(b.date)));
     const [workoutRows] = await connection.query(
       `SELECT wl.id, wl.completed_at, ws.exercise_name, ws.weight_kg, ws.reps_completed
        FROM workout_logs wl
        LEFT JOIN workout_set_logs ws ON ws.workout_log_id = wl.id
-       WHERE wl.client_id = ? AND wl.completed_at IS NOT NULL AND DATE(wl.completed_at) >= ?
+       WHERE wl.client_id = ? AND wl.completed_at IS NOT NULL AND DATE(wl.completed_at) BETWEEN ? AND ?
        ORDER BY wl.completed_at ASC, ws.weight_kg ASC`,
-      [clientId, startDate]
+      [clientId, startDate, endDate]
     );
     const completedWorkoutIds = new Set(workoutRows.map((row) => row.id));
     const recordsByExercise = new Map();
+    const trainingMonthsByKey = new Map();
     for (const row of workoutRows) {
+      const month = dateOnly(row.completed_at)?.slice(0, 7);
+      if (month) {
+        const summary = trainingMonthsByKey.get(month) || { month, volumeKg: 0, workoutIds: new Set() };
+        summary.volumeKg += (number(row.weight_kg) || 0) * (number(row.reps_completed) || 0);
+        summary.workoutIds.add(row.id);
+        trainingMonthsByKey.set(month, summary);
+      }
       if (!row.exercise_name || number(row.weight_kg) === null) continue;
       const key = row.exercise_name;
       const current = recordsByExercise.get(key);
@@ -3310,26 +3327,21 @@ router.get('/:id/progress', authorizeRole(['coach', 'admin', 'moderator']), asyn
       }
     }
     const prs = [...recordsByExercise.values()].sort((a, b) => b.weightKg - a.weightKg).slice(0, 12);
-    const labels = {
-      waist: ['Μέση', 'cm'], chest: ['Στήθος', 'cm'], hips: ['Γοφοί', 'cm'], arm: ['Μπράτσο', 'cm'], bodyFat: ['Λίπος', '%'],
-    };
-    const measurements = Object.entries(labels).map(([key, [label, unit]]) => {
-      const values = measurementsByKey[key].sort((a, b) => String(a.date).localeCompare(String(b.date)));
-      const initial = values[0]?.value ?? null;
-      const current = values[values.length - 1]?.value ?? null;
-      return { key, label, unit, initial, current, delta: initial !== null && current !== null ? Number((current - initial).toFixed(1)) : null };
-    });
+    const trainingMonths = [...trainingMonthsByKey.values()].map(({ month, volumeKg, workoutIds }) => ({ month, volumeKg: Math.round(volumeKg), completedWorkouts: workoutIds.size })).slice(-3);
     const expectedUpdates = visibleWeeks.filter((week) => week.status !== 'reg').length;
     const submittedUpdates = visibleWeeks.filter((week) => week.status === 'on' || week.status === 'late').length;
-    const periodDays = Math.max(1, Math.ceil((new Date(`${today}T12:00:00Z`) - new Date(`${startDate}T12:00:00Z`)) / 86400000) + 1);
+    const periodDays = Math.max(1, Math.ceil((new Date(`${endDate}T12:00:00Z`) - new Date(`${startDate}T12:00:00Z`)) / 86400000) + 1);
     const latestUpdate = [...visibleWeeks].reverse().find((week) => week.status === 'on' || week.status === 'late') || null;
 
     res.json({
       range,
       weeks: visibleWeeks,
-      measurements,
+      // Kept as an empty legacy field so existing clients do not break while
+      // body-measurement tracking is retired from the product.
+      measurements: [],
       photos: allPhotos,
       prs,
+      trainingMonths,
       stats: {
         targetWeight: number(profile?.target_weight_kg),
         completedWorkouts: completedWorkoutIds.size,
@@ -4296,6 +4308,16 @@ router.post('/:id/payments/manual', authorizeRoleOrPermission(['coach', 'admin']
       return res.status(404).json({ message: 'Client not found' });
     }
 
+    if (req.file?.mimetype !== 'application/pdf') {
+      try {
+        await optimizeUploadedImage(req.file, { maxWidth: 1600, quality: 82 });
+      } catch {
+        try { if (req.file?.path) fs.unlinkSync(req.file.path); } catch { /* best-effort cleanup */ }
+        connection.release();
+        return res.status(400).json({ message: 'Invalid payment proof image' });
+      }
+    }
+
     await ensurePackagesSchema(connection);
     await ensurePaymentProofColumns(connection);
     await ensurePaymentActionColumns(connection);
@@ -4664,6 +4686,15 @@ router.post('/:id/files', authorizeRole(['coach', 'admin']), (req, res) => {
       const clientId = Number(req.params.id);
       const access = await canAccessClientActivity(connection, req.user, clientId);
       if (!access.allowed) return res.status(access.status).json({ message: access.message });
+
+      if (req.file.mimetype !== 'application/pdf') {
+        try {
+          await optimizeUploadedImage(req.file, { maxWidth: 1600, quality: 82 });
+        } catch {
+          try { fs.unlinkSync(req.file.path); } catch { /* best-effort cleanup */ }
+          return res.status(400).json({ message: 'Invalid image file' });
+        }
+      }
 
       const fileType = req.file.mimetype === 'application/pdf' ? 'pdf' : 'photo';
       const fileUrl = `/${path.join('uploads', 'media', 'documents', String(clientId), req.file.filename).replace(/\\/g, '/')}`;

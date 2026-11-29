@@ -14,13 +14,19 @@ function formatRange(range?: DateRange): string {
   return `${range.from.toLocaleDateString("el-GR")} - ${range.to.toLocaleDateString("el-GR")}`;
 }
 
-export function DateRangePicker({ className }: { className?: string }) {
-  const [range, setRange] = useState<DateRange | undefined>(() => {
+export function DateRangePicker({ className, value, onChange }: { className?: string; value?: DateRange; onChange?: (range: DateRange | undefined) => void }) {
+  const [internalRange, setInternalRange] = useState<DateRange | undefined>(() => {
     const to = new Date();
     const from = new Date();
     from.setDate(from.getDate() - 30);
     return { from, to };
   });
+  const isControlled = onChange !== undefined;
+  const range = isControlled ? value : internalRange;
+  const setRange = (next: DateRange | undefined) => {
+    if (!isControlled) setInternalRange(next);
+    onChange?.(next);
+  };
 
   return (
     <div className={cn("grid gap-2", className)}>

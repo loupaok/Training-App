@@ -86,7 +86,7 @@ function CoachDashboardContent() {
           api.get<ClientRow[]>("/clients"), api.get<UpdateStats>("/updates/stats"), api.get<UpdatesResponse>("/updates?unreadOnly=true&limit=6"),
           canUseMessages ? api.get<InboxRow[]>("/clients/messages/inbox") : Promise.resolve([]),
           api.get<NotificationItem[]>("/clients/admin/notifications").catch(() => []),
-          api.get<MonthlyReviewCounts>("/updates/monthly-reviews/counts").catch(() => ({})),
+          api.get<MonthlyReviewCounts>("/updates/monthly-reviews/counts").catch((): MonthlyReviewCounts => ({})),
           api.get<{ items: MonthlyReviewRow[] }>("/updates/monthly-reviews?filter=pending&page=1").catch(() => ({ items: [] })),
         ]);
         if (!active) return;

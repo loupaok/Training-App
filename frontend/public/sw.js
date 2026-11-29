@@ -1,4 +1,4 @@
-const CACHE_NAME = "fitlife-client-v2";
+const CACHE_NAME = "sp-team-client-v5";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(["/client-program", "/client-nutrition"])).catch(() => {}));
@@ -9,7 +9,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     Promise.all([
       caches.keys().then((keys) => Promise.all(keys
-        .filter((key) => key.startsWith("fitlife-client-") && key !== CACHE_NAME)
+        .filter((key) => (key.startsWith("fitlife-client-") || key.startsWith("sp-team-client-")) && key !== CACHE_NAME)
         .map((key) => caches.delete(key)))),
       self.clients.claim(),
     ])

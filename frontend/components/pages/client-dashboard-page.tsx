@@ -801,6 +801,7 @@ function ClientDashboardContent() {
           <div className={activeTab === "overview" ? "hidden" : "w-full overflow-x-auto"}><TabsList className="h-auto"><TabsTrigger value="overview">Αρχική</TabsTrigger><TabsTrigger value="update">Update</TabsTrigger></TabsList></div>
 
           <TabsContent value="overview" className="space-y-6">
+            <InstallAppBanner />
             <ClientHomeOverviewNext dashboard={dashboard} trainingPlan={trainingPlan} nutritionPlan={nutritionPlan} workoutHistory={workoutHistory} activeWorkout={activeWorkout} onOpenUpdate={() => window.location.assign("/update")} />
             <div className="hidden">
             {dashboard?.todayIsUpdateDay && !dashboard.alreadySubmittedThisWeek && <Alert><CalendarDays className="h-4 w-4" /><AlertTitle>Σήμερα είναι ημέρα update</AlertTitle><AlertDescription className="flex flex-wrap items-center gap-3">Συμπλήρωσε το εβδομαδιαίο σου update για να ενημερωθεί ο coach σου.<Button size="sm" onClick={() => setActiveTab("update")}>Συμπλήρωση update</Button></AlertDescription></Alert>}
@@ -844,6 +845,31 @@ function ClientDashboardContent() {
       </Dialog>
     </ClientShell>
   )
+}
+
+function InstallAppBanner() {
+  const [installed, setInstalled] = useState(true);
+
+  useEffect(() => {
+    const standalone = window.matchMedia("(display-mode: standalone)").matches
+      || (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+    setInstalled(standalone);
+  }, []);
+
+  if (installed) return null;
+
+  return (
+    <section className="relative overflow-hidden rounded-[20px] bg-[#0b0b0b] p-5 text-white shadow-none sm:flex sm:items-center sm:justify-between sm:gap-6 sm:px-6">
+      <span className="absolute -right-2 -top-5 h-20 w-3 -skew-x-[18deg] bg-accent" />
+      <div className="relative flex items-start gap-3.5">
+        <span className="grid size-10 shrink-0 place-items-center rounded-[12px] bg-accent text-accent-foreground"><Download className="size-5" /></span>
+        <div><p className="text-[15px] font-extrabold">Βάλε το SP Team app στη συσκευή σου</p><p className="mt-1 text-[13px] leading-5 text-neutral-300">Άμεση πρόσβαση σε πρόγραμμα, διατροφή, updates και ειδοποιήσεις.</p></div>
+      </div>
+      <Button asChild variant="outline" className="relative mt-4 h-10 shrink-0 rounded-full border-white/70 bg-transparent px-4 text-xs font-extrabold text-white hover:bg-white hover:text-[#0b0b0b] sm:mt-0">
+        <Link href="/install">Εγκατάσταση app</Link>
+      </Button>
+    </section>
+  );
 }
 
 export default function ClientDashboardPage() {

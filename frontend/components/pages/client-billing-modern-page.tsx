@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import {
   Table,
   TableBody,
@@ -618,7 +619,11 @@ function ClientBillingModernContent() {
                 onCopyIban={(iban) => void copyIban(iban)}
               />
             )}
-            <PaymentHistory payments={data.payments} />
+            <PaymentHistory
+              payments={data.payments}
+              clientName={user?.fullName || "Πελάτης"}
+              clientEmail={user?.email || ""}
+            />
           </>
         )}
       </main>
@@ -1618,8 +1623,17 @@ function PaymentMethodDetails({
   );
 }
 
-function PaymentHistory({ payments }: { payments: Payment[] }) {
+function PaymentHistory({
+  payments,
+  clientName,
+  clientEmail,
+}: {
+  payments: Payment[];
+  clientName: string;
+  clientEmail: string;
+}) {
   const [showAll, setShowAll] = useState(false);
+  const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const visiblePayments = showAll ? payments : payments.slice(0, 5);
   const currentYear = new Date().getFullYear();
   const currentYearTotal = payments
@@ -1701,23 +1715,26 @@ function PaymentHistory({ payments }: { payments: Payment[] }) {
                         </Badge>
                       </TableCell>
                       <TableCell className="py-3.5 pr-6">
-                        {payment.proofUrl ? (
-                          <Button
-                            asChild
-                            size="icon"
-                            variant="outline"
-                            className="h-9 w-9 rounded-[10px] border-border"
-                          >
-                            <a
-                              href={payment.proofUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              aria-label="Αποδεικτικό πληρωμής"
+                        <div className="flex items-center justify-end gap-2">
+                          {["completed", "confirmed"].includes(payment.status) && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => setReceiptPayment(payment)}
+                              className="h-9 rounded-full border-border px-3 text-[11px] font-extrabold"
                             >
-                              <Download className="h-4 w-4" />
-                            </a>
-                          </Button>
-                        ) : null}
+                              <FileText className="mr-1.5 h-3.5 w-3.5" />
+                              Απόδειξη
+                            </Button>
+                          )}
+                          {payment.proofUrl ? (
+                            <Button asChild size="icon" variant="outline" className="h-9 w-9 rounded-[10px] border-border">
+                              <a href={payment.proofUrl} target="_blank" rel="noreferrer" aria-label="Αποδεικτικό πληρωμής">
+                                <Download className="h-4 w-4" />
+                              </a>
+                            </Button>
+                          ) : null}
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -1749,6 +1766,11 @@ function PaymentHistory({ payments }: { payments: Payment[] }) {
                       {paymentStatusLabel(payment)}
                     </Badge>
                   </div>
+                  {["completed", "confirmed"].includes(payment.status) && (
+                    <Button type="button" variant="outline" onClick={() => setReceiptPayment(payment)} className="mt-3 h-9 w-full rounded-full text-xs font-extrabold">
+                      <FileText className="mr-1.5 h-3.5 w-3.5" />Απόδειξη
+                    </Button>
+                  )}
                 </div>
               ))}
             </div>
@@ -1771,7 +1793,47 @@ function PaymentHistory({ payments }: { payments: Payment[] }) {
           </p>
         )}
       </CardContent>
+      <Dialog open={Boolean(receiptPayment)} onOpenChange={(open) => !open && setReceiptPayment(null)}>
+        <DialogContent className="max-w-[560px] rounded-[24px] p-0">
+          {receiptPayment && <ClientPaymentReceipt payment={receiptPayment} clientName={clientName} clientEmail={clientEmail} />}
+        </DialogContent>
+      </Dialog>
     </Card>
+  );
+}
+
+function ClientPaymentReceipt({
+  payment,
+  clientName,
+  clientEmail,
+}: {
+  payment: Payment;
+  clientName: string;
+  clientEmail: string;
+}) {
+  return (
+    <div className="overflow-hidden rounded-[24px] bg-card">
+      <div className="flex items-start justify-between bg-[#0b0b0b] px-7 py-6 text-white">
+        <div>
+          <p className="text-[11px] font-extrabold tracking-[1px] text-neutral-400">SP TEAM</p>
+          <h2 className="mt-1 text-[24px] font-extrabold italic">Απόδειξη πληρωμής</h2>
+        </div>
+        <span className="rounded-full bg-accent px-3 py-1.5 text-[11px] font-extrabold text-accent-foreground">#{payment.id}</span>
+      </div>
+      <div className="space-y-5 p-7">
+        <div className="grid gap-4 rounded-[16px] bg-muted/70 p-4 sm:grid-cols-2">
+          <div><p className="text-[10px] font-extrabold tracking-[.7px] text-muted-foreground">ΠΕΛΑΤΗΣ</p><p className="mt-1 text-sm font-extrabold">{clientName}</p><p className="mt-1 text-xs text-muted-foreground">{clientEmail || "—"}</p></div>
+          <div><p className="text-[10px] font-extrabold tracking-[.7px] text-muted-foreground">ΗΜΕΡΟΜΗΝΙΑ</p><p className="mt-1 text-sm font-extrabold">{formatDate(payment.paidAt || payment.createdAt)}</p><p className="mt-1 text-xs text-muted-foreground">{paymentMethods[payment.method] || payment.method}</p></div>
+        </div>
+        <div className="space-y-3 border-y border-border py-4 text-sm">
+          {payment.planName && <p className="flex justify-between gap-4"><span className="text-muted-foreground">Πλάνο</span><b className="text-right">{payment.planName}</b></p>}
+          <p className="flex justify-between gap-4"><span className="text-muted-foreground">Ποσό</span><b className="text-[22px] font-extrabold italic">{money(payment.amount, payment.currency || "EUR")}</b></p>
+          {payment.referenceNumber && <p className="flex justify-between gap-4"><span className="text-muted-foreground">Κωδικός αναφοράς</span><b className="font-mono text-xs">{payment.referenceNumber}</b></p>}
+        </div>
+        {payment.proofUrl && <a className="inline-flex h-10 items-center gap-2 rounded-full border border-foreground px-4 text-xs font-extrabold" href={payment.proofUrl} target="_blank" rel="noreferrer"><Download className="size-4" />Προβολή αποδεικτικού</a>}
+        <p className="text-xs leading-5 text-muted-foreground">Η απόδειξη περιλαμβάνει τα στοιχεία της πληρωμής που έχουν καταχωριστεί στην εφαρμογή.</p>
+      </div>
+    </div>
   );
 }
 
