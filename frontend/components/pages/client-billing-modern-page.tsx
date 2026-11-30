@@ -45,7 +45,7 @@ import {
 } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import {
   Table,
   TableBody,
@@ -1657,7 +1657,13 @@ function PaymentHistory({
     api.get<{ receipts: IssuedReceipt[] }>("/receipts?limit=100")
       .then((data) => {
         if (!active) return;
-        setReceipts(Object.fromEntries(data.receipts.map((receipt) => [receipt.paymentId, receipt])));
+        const byPayment: Record<number, IssuedReceipt> = {};
+        // The API sorts receipts newest-first. Keep the current/latest document
+        // when a payment has an older voided receipt and a later reissue.
+        for (const receipt of data.receipts) {
+          if (!byPayment[receipt.paymentId]) byPayment[receipt.paymentId] = receipt;
+        }
+        setReceipts(byPayment);
       })
       .catch(() => {});
     return () => { active = false; };
@@ -1834,7 +1840,7 @@ function PaymentHistory({
         )}
       </CardContent>
       <Dialog open={Boolean(receiptPayment)} onOpenChange={(open) => !open && setReceiptPayment(null)}>
-        <DialogContent className="max-w-[560px] rounded-[24px] p-0">
+        <DialogContent showCloseButton={false} className="max-w-[560px] rounded-[24px] p-0">
           {receiptLoading ? <div className="p-8 text-center text-sm text-muted-foreground">Φόρτωση απόδειξης…</div> : receiptPayment && receiptDetail ? <ClientPaymentReceipt receipt={receiptDetail} payment={receiptPayment} clientName={clientName} clientEmail={clientEmail} /> : <div className="p-8 text-center text-sm text-muted-foreground">Η απόδειξη δεν είναι διαθέσιμη.</div>}
         </DialogContent>
       </Dialog>
@@ -1863,17 +1869,18 @@ function ClientPaymentReceipt({
   const displayCurrency = receiptPayment?.currency || payment.currency || "EUR";
   return (
     <div className="overflow-hidden rounded-[24px] bg-card">
-      <div className="flex items-start justify-between bg-[#0b0b0b] px-7 py-6 text-white">
+      <div className="relative flex items-start justify-between bg-[#0b0b0b] px-7 py-6 pr-16 !text-white dark:bg-[#0b0b0b] dark:!text-white">
         <div>
-          <p className="text-[11px] font-extrabold tracking-[1px] text-neutral-400">{snapshot?.business?.tradeName || snapshot?.business?.name || "SP TEAM"}</p>
-          <h2 className="mt-1 text-[24px] font-extrabold italic">Απόδειξη πληρωμής</h2>
+          <p className="text-[11px] font-extrabold tracking-[1px] !text-[#bdbdbd]">{snapshot?.business?.tradeName || snapshot?.business?.name || "SP TEAM"}</p>
+          <h2 className="mt-1 text-[24px] font-extrabold italic !text-white">Απόδειξη πληρωμής</h2>
         </div>
-        <span className="rounded-full bg-accent px-3 py-1.5 text-[11px] font-extrabold text-accent-foreground">{receipt.number}</span>
+        <span className="rounded-full bg-accent px-3 py-1.5 text-[11px] font-extrabold !text-[#0b0b0b]">{receipt.number}</span>
+        <DialogClose render={<button type="button" aria-label="Κλείσιμο απόδειξης" className="absolute right-4 top-4 grid size-9 place-items-center rounded-full bg-white/15 !text-white transition-colors hover:bg-white/25 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/40" />}><X className="size-4" /></DialogClose>
       </div>
       <div className="space-y-5 p-7">
         <div className="grid gap-4 rounded-[16px] bg-muted/70 p-4 sm:grid-cols-2">
           <div><p className="text-[10px] font-extrabold tracking-[.7px] text-muted-foreground">ΠΕΛΑΤΗΣ</p><p className="mt-1 text-sm font-extrabold">{displayName}</p><p className="mt-1 text-xs text-muted-foreground">{displayEmail || "—"}</p></div>
-          <div><p className="text-[10px] font-extrabold tracking-[.7px] text-muted-foreground">ΗΜΕΡΟΜΗΝΙΑ</p><p className="mt-1 text-sm font-extrabold">{formatDate(receipt.issuedAt)}</p><p className="mt-1 text-xs text-muted-foreground">{paymentMethods[displayMethod] || displayMethod}</p></div>
+          <div><p className="text-[10px] font-extrabold tracking-[.7px] text-muted-foreground">ΗΜΕΡΟΜΗΝΙΑ</p><p className="mt-1 text-sm font-extrabold">{formatDateTime(receipt.issuedAt)}</p><p className="mt-1 text-xs text-muted-foreground">{paymentMethods[displayMethod] || displayMethod}</p></div>
         </div>
         <div className="space-y-3 border-y border-border py-4 text-sm">
           {(subscription?.packageName || payment.planName) && <p className="flex justify-between gap-4"><span className="text-muted-foreground">Πλάνο</span><b className="text-right">{subscription?.packageName || payment.planName}</b></p>}

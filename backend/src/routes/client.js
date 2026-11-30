@@ -3,6 +3,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authorizeRole } from '../middleware/auth.js';
 import { calculateWeeklyScore, ensureWeeklyUpdateSchema, getWeeklyUpdateTiming, getWeekStart } from './weekly-updates.js';
 import { awardWeeklyUpdatePoints } from './points.js';
@@ -18,6 +19,7 @@ const router = express.Router();
 router.use(authorizeRole(['client']));
 
 async function ensureSubscriptionCancellationSchema(connection) {
+  if (isPostgres) return;
   const [columns] = await connection.query('SHOW COLUMNS FROM subscriptions');
   if (!columns.some((column) => column.Field === 'cancelled_at')) {
     await connection.query('ALTER TABLE subscriptions ADD COLUMN cancelled_at DATETIME NULL');
@@ -25,6 +27,7 @@ async function ensureSubscriptionCancellationSchema(connection) {
 }
 
 async function ensurePaymentConsentColumns(connection) {
+  if (isPostgres) return;
   for (const statement of [
     'ALTER TABLE payments ADD COLUMN privacy_policy_accepted_at TIMESTAMP NULL',
     'ALTER TABLE payments ADD COLUMN privacy_policy_version VARCHAR(32) NULL',
@@ -56,6 +59,7 @@ const upload = multer({
 });
 
 export async function ensureWorkoutSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS workout_logs (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -118,6 +122,7 @@ function normalizeText(value) {
 }
 
 async function ensureProgressGoalSchema(connection) {
+  if (isPostgres) return;
   try {
     await connection.query('ALTER TABLE clients ADD COLUMN target_weight_kg DECIMAL(6,2) NULL');
   } catch (error) {
@@ -251,16 +256,21 @@ router.get('/dashboard', async (req, res) => {
       console.error('Client dashboard weekly-update schema check failed:', schemaError);
     }
     const clientId = req.user.id;
+    const birthdayTodayExpression = isPostgres
+      ? "CASE WHEN EXTRACT(MONTH FROM c.date_of_birth) = EXTRACT(MONTH FROM CURRENT_DATE) AND EXTRACT(DAY FROM c.date_of_birth) = EXTRACT(DAY FROM CURRENT_DATE) THEN 1 ELSE 0 END"
+      : 'CASE WHEN MONTH(c.date_of_birth) = MONTH(CURDATE()) AND DAY(c.date_of_birth) = DAY(CURDATE()) THEN 1 ELSE 0 END';
+    const daysRemainingExpression = isPostgres ? '(end_date - CURRENT_DATE)' : 'DATEDIFF(end_date, CURDATE())';
+    const todaySql = isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
     const [users] = await connection.query(
       `SELECT u.full_name, c.weight_kg, c.is_demo, c.demo_updates_enabled,
-              CASE WHEN MONTH(c.date_of_birth) = MONTH(CURDATE()) AND DAY(c.date_of_birth) = DAY(CURDATE()) THEN 1 ELSE 0 END AS birthday_today
+              ${birthdayTodayExpression} AS birthday_today
        FROM users u
        LEFT JOIN clients c ON c.user_id = u.id
        WHERE u.id = ?`,
       [clientId],
     );
     const [schedules] = await connection.query('SELECT day_of_week, next_due_date FROM update_schedule WHERE client_id = ? ORDER BY updated_at DESC LIMIT 1', [clientId]);
-    const [subscriptions] = await connection.query("SELECT plan_name, status, start_date, end_date, COALESCE(cancelled_at, CASE WHEN status = 'cancelled' THEN NOW() ELSE NULL END) AS cancelled_at, DATEDIFF(end_date, CURDATE()) AS days_remaining FROM subscriptions WHERE client_id = ? AND ((status IN ('active', 'expiring_soon') AND start_date <= CURDATE() AND end_date >= CURDATE()) OR status IN ('cancelled', 'expired')) ORDER BY CASE WHEN status IN ('active', 'expiring_soon') AND start_date <= CURDATE() AND end_date >= CURDATE() THEN 0 ELSE 1 END, end_date DESC LIMIT 1", [clientId]);
+    const [subscriptions] = await connection.query(`SELECT plan_name, status, start_date, end_date, COALESCE(cancelled_at, CASE WHEN status = 'cancelled' THEN NOW() ELSE NULL END) AS cancelled_at, ${daysRemainingExpression} AS days_remaining FROM subscriptions WHERE client_id = ? AND ((status IN ('active', 'expiring_soon') AND start_date <= ${todaySql} AND end_date >= ${todaySql}) OR status IN ('cancelled', 'expired')) ORDER BY CASE WHEN status IN ('active', 'expiring_soon') AND start_date <= ${todaySql} AND end_date >= ${todaySql} THEN 0 ELSE 1 END, end_date DESC LIMIT 1`, [clientId]);
     let updates = [];
     try {
       updates = await getUpdates(connection, clientId, 52);
@@ -704,13 +714,15 @@ router.get('/payments', async (req, res) => {
     await ensurePaymentConsentColumns(connection);
     const { ensurePackagesSchema } = await import('./pricingPlans.js');
     await ensurePackagesSchema(connection);
+    const todaySql = isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
+    const daysRemainingExpression = isPostgres ? '(end_date - CURRENT_DATE)' : 'DATEDIFF(end_date, CURDATE())';
     const [subscriptions] = await connection.query(
       `SELECT id, plan_name, price, currency, status, start_date, end_date,
               package_id, duration_months, price_cents, package_name_snapshot,
-              DATEDIFF(end_date, CURDATE()) AS days_remaining
+              ${daysRemainingExpression} AS days_remaining
        FROM subscriptions
        WHERE client_id = ? AND status IN ('active', 'expiring_soon')
-         AND start_date <= CURDATE() AND end_date >= CURDATE()
+         AND start_date <= ${todaySql} AND end_date >= ${todaySql}
        ORDER BY end_date DESC LIMIT 1`,
       [req.user.id]
     );
@@ -729,7 +741,7 @@ router.get('/payments', async (req, res) => {
               s.package_id, s.duration_months, s.price_cents, s.package_name_snapshot
        FROM subscriptions s
        INNER JOIN payments p ON p.subscription_id = s.id AND p.status = 'completed'
-       WHERE s.client_id = ? AND s.status = 'active' AND s.start_date > CURDATE()
+       WHERE s.client_id = ? AND s.status = 'active' AND s.start_date > ${todaySql}
        ORDER BY s.start_date ASC`,
       [req.user.id]
     );

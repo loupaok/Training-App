@@ -6,6 +6,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authorizeRole, authorizeRoleOrPermission } from '../middleware/auth.js';
 import { getVapidPublicKey, sendPushToUser, sendPushToUsers } from '../lib/webPush.js';
 import { sendPushNotification } from '../utils/sendPushNotification.js';
@@ -34,7 +35,7 @@ async function syncDiscordSubscriptionRole(connection, clientId) {
   const [[subscription]] = await connection.query(
     `SELECT id FROM subscriptions
      WHERE client_id = ? AND status IN ('active', 'expiring_soon')
-       AND start_date <= CURDATE() AND end_date >= CURDATE()
+       AND start_date <= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'} AND end_date >= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}
      LIMIT 1`,
     [clientId]
   );
@@ -146,6 +147,7 @@ const subscriptionPackages = {
 };
 
 async function ensurePricingPlansSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS pricing_plans (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -248,23 +250,34 @@ async function finalizeOnlinePayment(paymentId, providerReference) {
       const [currentSubscriptions] = await connection.query(
         `SELECT end_date FROM subscriptions
          WHERE client_id = ? AND id <> ? AND status IN ('active', 'expiring_soon')
-           AND start_date <= CURDATE() AND end_date >= CURDATE()
+           AND start_date <= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'} AND end_date >= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}
          ORDER BY end_date DESC LIMIT 1`,
         [payment.client_id, payment.subscription_id]
       );
       const currentEndDate = currentSubscriptions[0]?.end_date || null;
-      await connection.query(
-        `UPDATE subscriptions
-         SET start_date = CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END,
-             end_date = DATE_ADD(CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END, INTERVAL ? MONTH),
-             status = 'active'
-         WHERE id = ?`,
-        [currentEndDate, currentEndDate, currentEndDate, currentEndDate, months, payment.subscription_id]
-      );
+      if (isPostgres) {
+        await connection.query(
+          `UPDATE subscriptions
+           SET start_date = CASE WHEN ? IS NULL THEN CURRENT_DATE ELSE (?::date + INTERVAL '1 day')::date END,
+               end_date = (CASE WHEN ? IS NULL THEN CURRENT_DATE ELSE (?::date + INTERVAL '1 day')::date END + (? * INTERVAL '1 month'))::date,
+               status = 'active'
+           WHERE id = ?`,
+          [currentEndDate, currentEndDate, currentEndDate, currentEndDate, months, payment.subscription_id]
+        );
+      } else {
+        await connection.query(
+          `UPDATE subscriptions
+           SET start_date = CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END,
+               end_date = DATE_ADD(CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END, INTERVAL ? MONTH),
+               status = 'active'
+           WHERE id = ?`,
+          [currentEndDate, currentEndDate, currentEndDate, currentEndDate, months, payment.subscription_id]
+        );
+      }
     }
 
     await connection.query(
-      'UPDATE users SET status = "active", approved_at = NOW(), approved_by = NULL WHERE id = ?',
+      "UPDATE users SET status = 'active', approved_at = NOW(), approved_by = NULL WHERE id = ?",
       [payment.client_id]
     );
     const [[client]] = await connection.query(
@@ -641,7 +654,9 @@ function normalizeSocialLinks(raw) {
 
 export async function getDefaultCoachId(connection) {
   const [rows] = await connection.query(
-    "SELECT id FROM users WHERE role IN ('admin', 'coach') AND is_active = 1 ORDER BY FIELD(role, 'coach', 'admin'), id LIMIT 1"
+    isPostgres
+      ? "SELECT id FROM users WHERE role IN ('admin', 'coach') AND is_active = 1 ORDER BY CASE role WHEN 'coach' THEN 0 ELSE 1 END, id LIMIT 1"
+      : "SELECT id FROM users WHERE role IN ('admin', 'coach') AND is_active = 1 ORDER BY FIELD(role, 'coach', 'admin'), id LIMIT 1"
   );
   return rows[0]?.id || null;
 }
@@ -771,6 +786,7 @@ async function ensureClientSoftDeleteColumns(connection) {
 }
 
 export async function ensureMessagesSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS messages (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -788,6 +804,7 @@ export async function ensureMessagesSchema(connection) {
 }
 
 export async function ensureNotificationsSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS notifications (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -962,7 +979,7 @@ async function refreshClientPaymentStatus(connection, clientId) {
   const [[activeSubscription]] = await connection.query(
     `SELECT id FROM subscriptions
      WHERE client_id = ? AND status IN ('active', 'expiring_soon')
-       AND start_date <= CURDATE() AND end_date >= CURDATE()
+       AND start_date <= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'} AND end_date >= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}
      LIMIT 1`,
     [clientId]
   );
@@ -973,7 +990,7 @@ async function refreshClientPaymentStatus(connection, clientId) {
 
   if (activeSubscription) {
     await connection.query(
-      'UPDATE users SET status = "active" WHERE id = ? AND role = "client"',
+      "UPDATE users SET status = 'active' WHERE id = ? AND role = 'client'",
       [clientId]
     );
   } else if (pending) {
@@ -4236,6 +4253,7 @@ router.post('/:id/payments', authorizeRole(['coach', 'admin']), [
 // --- Νέα πληρωμή (package-based): createManualPayment ---------------------------------
 
 async function ensurePaymentActionColumns(connection) {
+  if (isPostgres) return;
   for (const statement of [
     'ALTER TABLE payments ADD COLUMN idempotency_key VARCHAR(64) NULL',
     'ALTER TABLE payments ADD UNIQUE KEY idx_payments_idempotency (idempotency_key)',
@@ -4262,19 +4280,24 @@ function planTypeForMonths(months) {
 // timezone is ahead of UTC (e.g. Europe/Athens, UTC+2), since mysql2 returns
 // DATE values at local midnight but toISOString() always renders in UTC.
 async function resolvePaymentStartDate(connection, clientId, startMode) {
-  const [[todayRow]] = await connection.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') AS today");
+  const [[todayRow]] = await connection.query(isPostgres
+    ? "SELECT CURRENT_DATE::text AS today"
+    : "SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') AS today");
   const today = todayRow.today;
   if (startMode === 'from_today') {
     await connection.query(
-      `UPDATE subscriptions SET end_date = CURDATE()
-       WHERE client_id = ? AND status IN ('active', 'expiring_soon') AND end_date > CURDATE()`,
+      `UPDATE subscriptions SET end_date = ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}
+       WHERE client_id = ? AND status IN ('active', 'expiring_soon') AND end_date > ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}`,
       [clientId]
     );
     return { startDate: today, startsImmediately: true };
   }
   const [[anchor]] = await connection.query(
-    `SELECT DATE_FORMAT(MAX(end_date), '%Y-%m-%d') AS end_date FROM subscriptions
-     WHERE client_id = ? AND status IN ('active', 'expiring_soon') AND end_date >= CURDATE()`,
+    isPostgres
+      ? `SELECT MAX(end_date)::text AS end_date FROM subscriptions
+         WHERE client_id = ? AND status IN ('active', 'expiring_soon') AND end_date >= CURRENT_DATE`
+      : `SELECT DATE_FORMAT(MAX(end_date), '%Y-%m-%d') AS end_date FROM subscriptions
+         WHERE client_id = ? AND status IN ('active', 'expiring_soon') AND end_date >= CURDATE()`,
     [clientId]
   );
   const startDate = anchor?.end_date || today;
@@ -4363,7 +4386,9 @@ router.post('/:id/payments/manual', authorizeRoleOrPermission(['coach', 'admin']
 
     const { startDate, startsImmediately } = await resolvePaymentStartDate(connection, clientId, startMode);
     const [[period]] = await connection.query(
-      "SELECT DATE_FORMAT(DATE_ADD(?, INTERVAL ? MONTH), '%Y-%m-%d') AS end_date",
+      isPostgres
+        ? "SELECT (?::date + (? * INTERVAL '1 month'))::date::text AS end_date"
+        : "SELECT DATE_FORMAT(DATE_ADD(?, INTERVAL ? MONTH), '%Y-%m-%d') AS end_date",
       [startDate, durationMonths]
     );
     const endDate = period.end_date;
@@ -4372,7 +4397,7 @@ router.post('/:id/payments/manual', authorizeRoleOrPermission(['coach', 'admin']
       `INSERT INTO subscriptions
          (client_id, coach_id, plan_id, plan_name, plan_type, price, currency, start_date, end_date, status,
           package_id, duration_months, price_cents, package_name_snapshot, features_snapshot)
-       VALUES (?, ?, NULL, ?, ?, ?, 'EUR', ?, ?, 'active', ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, NULL, ?, ?, ?, 'EUR', ?, ?, 'active', ?, ?, ?, ?, ?)${isPostgres ? ' RETURNING id' : ''}`,
       [clientId, coachId, planName, planTypeForMonths(durationMonths), amount, startDate, endDate,
         quote.package.id, durationMonths, priceCents, quote.package.name, JSON.stringify(features)]
     );
@@ -4387,7 +4412,7 @@ router.post('/:id/payments/manual', authorizeRoleOrPermission(['coach', 'admin']
       `INSERT INTO payments
          (client_id, coach_id, subscription_id, amount, currency, method, status, notes, paid_at,
           proof_url, proof_uploaded_at, package_id, duration_months, price_cents, package_name_snapshot, features_snapshot, idempotency_key)
-       VALUES (?, ?, ?, ?, 'EUR', ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, 'EUR', ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)${isPostgres ? ' RETURNING id' : ''}`,
       [clientId, coachId, subscriptionResult.insertId, amount, method, noteLines.join('\n'),
         paidAt || new Date(), proofUrl, proofUrl ? new Date() : null,
         quote.package.id, durationMonths, priceCents, quote.package.name, JSON.stringify(features), idempotencyKey]

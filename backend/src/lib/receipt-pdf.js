@@ -2,38 +2,112 @@ import PDFDocument from 'pdfkit';
 import path from 'path';
 import sharp from 'sharp';
 
-const fontPath = path.resolve(process.cwd(), 'node_modules/@fontsource/noto-sans/files/noto-sans-greek-400-normal.woff');
+const assetsPath = path.resolve(process.cwd(), 'assets');
+const regularFontPath = path.join(assetsPath, 'fonts', 'NotoSans-Regular.ttf');
+const boldFontPath = path.join(assetsPath, 'fonts', 'NotoSans-Bold.ttf');
 const darkLogoPath = path.resolve(process.cwd(), '..', 'frontend', 'public', 'brand', 'sp-team-logo-black.svg');
-const euro = (cents, currency = 'EUR') => new Intl.NumberFormat('el-GR', { style: 'currency', currency }).format((Number(cents) || 0) / 100);
-const date = (value) => value ? new Intl.DateTimeFormat('el-GR', { dateStyle: 'medium' }).format(new Date(value)) : '—';
+const left = 52;
+const right = 543;
+
+const euro = (cents, currency = 'EUR') => new Intl.NumberFormat('el-GR', {
+  style: 'currency', currency,
+}).format((Number(cents) || 0) / 100);
+
+const dateTime = (value) => value
+  ? new Intl.DateTimeFormat('el-GR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
+  : '—';
+
+const date = (value) => value
+  ? new Intl.DateTimeFormat('el-GR', { dateStyle: 'medium' }).format(new Date(value))
+  : '—';
+
+const paymentMethod = (method) => ({
+  cash: 'Μετρητά', bank_transfer: 'Τραπεζικό έμβασμα', card: 'Κάρτα',
+  paypal: 'PayPal', stripe: 'Κάρτα', other: 'Άλλος τρόπος',
+}[String(method || '').toLowerCase()] || method || '—');
+
+function addKeyValue(doc, label, value, y) {
+  if (!value) return y;
+  doc.font('Noto').fillColor('#6a6a6a').fontSize(9).text(label.toUpperCase(), left, y, { characterSpacing: 0.65 });
+  doc.font('Noto-Bold').fillColor('#0b0b0b').fontSize(10.5)
+    .text(value, left, y + 14, { width: right - left, lineGap: 2 });
+  return doc.y + 12;
+}
 
 export async function generateReceiptPdf(receipt) {
   const snapshot = typeof receipt.snapshot === 'string' ? JSON.parse(receipt.snapshot) : receipt.snapshot;
+  const business = snapshot?.business || {};
+  const client = snapshot?.client || {};
+  const payment = snapshot?.payment || {};
+  const subscription = snapshot?.subscription || {};
+  const settings = snapshot?.settings || {};
   const chunks = [];
-  const doc = new PDFDocument({ size: 'A4', margin: 52, info: { Title: `Απόδειξη ${receipt.number}`, Author: snapshot?.business?.name || 'SP Team' } });
-  doc.registerFont('Noto', fontPath).font('Noto');
+  const doc = new PDFDocument({
+    size: 'A4', margin: left,
+    info: { Title: `Απόδειξη ${receipt.number}`, Author: business.tradeName || business.name || 'SP TEAM' },
+  });
+
+  doc.registerFont('Noto', regularFontPath);
+  doc.registerFont('Noto-Bold', boldFontPath);
+  doc.font('Noto');
   doc.on('data', (chunk) => chunks.push(chunk));
-  const done = new Promise((resolve, reject) => { doc.on('end', () => resolve(Buffer.concat(chunks))); doc.on('error', reject); });
-  const business = snapshot?.business || {}; const client = snapshot?.client || {}; const payment = snapshot?.payment || {}; const subscription = snapshot?.subscription || {}; const settings = snapshot?.settings || {};
+  const done = new Promise((resolve, reject) => {
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+  });
+
   try {
     const logo = await sharp(darkLogoPath, { density: 240 }).png().toBuffer();
-    doc.image(logo, 52, 48, { fit: [148, 48] });
+    doc.image(logo, left, 44, { fit: [164, 52] });
   } catch {
-    doc.fillColor('#0b0b0b').fontSize(11).text(business.tradeName || business.name || 'SP TEAM', { characterSpacing: 1 });
+    doc.font('Noto-Bold').fillColor('#0b0b0b').fontSize(16).text(business.tradeName || business.name || 'SP TEAM', left, 57);
   }
-  doc.fillColor('#0b0b0b');
-  doc.y = 111;
-  doc.moveDown(.4).fontSize(25).text('Απόδειξη πληρωμής');
-  doc.fillColor('#6a6a6a').fontSize(10).text(`Αριθμός: ${receipt.number} · Έκδοση: ${date(receipt.issued_at)}`);
-  doc.moveDown(1.5).fillColor('#0b0b0b').fontSize(12).text('Στοιχεία επιχείρησης').fontSize(10);
-  [business.name, business.address, business.vatNumber ? `ΑΦΜ: ${business.vatNumber}` : null, business.contactEmail, business.phone].filter(Boolean).forEach((line) => doc.text(line));
-  doc.moveDown().fontSize(12).text('Πελάτης').fontSize(10); [client.name, client.email].filter(Boolean).forEach((line) => doc.text(line));
-  doc.moveDown().fontSize(12).text(subscription.packageName || 'Συνδρομή coaching').fontSize(10);
-  if (settings.showPeriod && subscription.periodStart) doc.text(`Περίοδος: ${date(subscription.periodStart)} — ${date(subscription.periodEnd)}`);
-  if (settings.showMethod) doc.text(`Τρόπος πληρωμής: ${payment.method || '—'}`);
-  doc.moveDown(.8).moveTo(52, doc.y).lineTo(543, doc.y).strokeColor('#e6e6e2').stroke(); doc.moveDown(.8);
-  doc.fillColor('#0b0b0b').fontSize(11).text('Σύνολο', 52, doc.y, { continued: true }).fontSize(22).text(euro(payment.amountCents, payment.currency), { align: 'right' });
-  if (settings.showPoints && Number(snapshot?.pointsAwarded || 0) > 0) doc.moveDown(.5).fontSize(10).text(`Πόντοι που κερδήθηκαν: +${snapshot.pointsAwarded}`);
-  doc.moveDown(2).fillColor('#6a6a6a').fontSize(9).text(settings.smallNote || '', { align: 'center' }); doc.moveDown(.5).text(settings.footerText || '', { align: 'center' });
-  doc.end(); return done;
+
+  doc.fillColor('#0b0b0b').font('Noto-Bold').fontSize(28).text('Απόδειξη πληρωμής', left, 126);
+  doc.font('Noto').fillColor('#6a6a6a').fontSize(10)
+    .text(`Αριθμός ${receipt.number} · Έκδοση ${dateTime(receipt.issued_at || receipt.issuedAt)}`, left, 163);
+
+  let y = 211;
+  y = addKeyValue(doc, 'Στοιχεία επιχείρησης', [
+    business.name || business.tradeName,
+    business.address,
+    business.vatNumber ? `ΑΦΜ ${business.vatNumber}` : null,
+    business.contactEmail,
+    business.phone,
+  ].filter(Boolean).join('\n'), y);
+  y = addKeyValue(doc, 'Πελάτης', [client.name, client.email, client.phone].filter(Boolean).join('\n'), y);
+
+  const packageName = subscription.packageName || 'Συνδρομή coaching';
+  doc.font('Noto-Bold').fillColor('#0b0b0b').fontSize(13).text(packageName, left, y);
+  y = doc.y + 4;
+  if (settings.showPeriod && subscription.periodStart) {
+    doc.font('Noto').fillColor('#3a3a3a').fontSize(10.5)
+      .text(`Περίοδος: ${date(subscription.periodStart)} — ${date(subscription.periodEnd)}`, left, y);
+    y = doc.y + 3;
+  }
+  if (settings.showMethod) {
+    doc.font('Noto').fillColor('#3a3a3a').fontSize(10.5)
+      .text(`Τρόπος πληρωμής: ${paymentMethod(payment.method)}`, left, y);
+    y = doc.y + 12;
+  } else y += 12;
+
+  doc.moveTo(left, y).lineTo(right, y).strokeColor('#e6e6e2').lineWidth(1).stroke();
+  y += 18;
+  doc.font('Noto-Bold').fillColor('#0b0b0b').fontSize(11).text('Σύνολο', left, y);
+  doc.font('Noto-Bold').fontSize(24).text(euro(payment.amountCents, payment.currency), left, y - 7, { width: right - left, align: 'right' });
+  y += 48;
+
+  if (settings.showPoints && Number(snapshot?.pointsAwarded || 0) > 0) {
+    doc.font('Noto').fillColor('#0b0b0b').fontSize(10.5)
+      .text(`Πόντοι που κερδήθηκαν: +${snapshot.pointsAwarded}`, left, y);
+    y = doc.y + 30;
+  }
+
+  const footerY = Math.max(y, 648);
+  doc.font('Noto').fillColor('#6a6a6a').fontSize(8.8)
+    .text(settings.smallNote || 'Το παρόν αποτελεί απόδειξη πληρωμής συνδρομής και δεν αποτελεί φορολογικό παραστατικό.', left, footerY, { width: right - left, align: 'center', lineGap: 2 });
+  doc.moveDown(0.6).text(settings.footerText || 'Ευχαριστούμε για την εμπιστοσύνη! Για οποιαδήποτε απορία, στείλε μας μήνυμα μέσα από την εφαρμογή.', { width: right - left, align: 'center', lineGap: 2 });
+
+  doc.end();
+  return done;
 }

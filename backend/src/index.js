@@ -3,7 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import dotenv from 'dotenv';
-import mysql from 'mysql2/promise';
+import { createDatabasePool, isPostgres } from './database/pool.js';
 import authRoutes from './routes/auth.js';
 import userRoutes from './routes/users.js';
 import coachRoutes from './routes/coaches.js';
@@ -167,7 +167,7 @@ app.use('/uploads', express.static('uploads', {
 }));
 
 // Database connection pool
-export const pool = mysql.createPool({
+export const pool = createDatabasePool({
   host: process.env.DB_HOST,
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
@@ -185,9 +185,11 @@ export const pool = mysql.createPool({
 async function testConnection() {
   try {
     const connection = await pool.getConnection();
-    await ensureAuthSchema(connection);
-    await ensureClientActivityLogSchema(connection);
-    await ensureReceiptSchema(connection);
+    if (!isPostgres) {
+      await ensureAuthSchema(connection);
+      await ensureClientActivityLogSchema(connection);
+      await ensureReceiptSchema(connection);
+    }
     console.log('✓ Database connected successfully');
     connection.release();
   } catch (err) {

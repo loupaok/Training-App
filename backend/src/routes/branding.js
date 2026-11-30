@@ -4,6 +4,7 @@ import multer from 'multer';
 import path from 'path';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import { removeUploadedFile, validateImageUpload } from '../utils/upload-security.js';
 
@@ -14,6 +15,9 @@ const hexColorPattern = /^#[0-9a-fA-F]{6}$/;
 fs.mkdirSync(brandingDirectory, { recursive: true });
 
 export async function ensureBrandingSchema(connection) {
+  // PostgreSQL is created from the verified migration, rather than from the
+  // MySQL runtime DDL below.
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS branding (
       id INT DEFAULT 1 PRIMARY KEY,

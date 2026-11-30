@@ -7,6 +7,7 @@ import fs from 'fs';
 import multer from 'multer';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { optimizeUploadedImage } from '../utils/image-optimization.js';
 import { sendMail, getEmailTemplate } from '../lib/mailer.js';
@@ -14,6 +15,9 @@ import { passwordResetEmail } from '../lib/email-templates.js';
 
 const router = express.Router();
 const isProduction = process.env.NODE_ENV === 'production';
+const passwordResetExpirySql = isPostgres
+  ? "CURRENT_TIMESTAMP + INTERVAL '1 hour'"
+  : 'DATE_ADD(NOW(), INTERVAL 1 HOUR)';
 
 const profilePhotoStorage = multer.diskStorage({
   destination: (req, file, cb) => {
@@ -114,6 +118,9 @@ let authSchemaReady = false;
 let authSchemaEnsuring = null;
 
 export async function ensureAuthSchema(connection) {
+  // PostgreSQL is provisioned by the explicit migration, never by the
+  // MySQL-specific runtime ALTER/CREATE statements below.
+  if (isPostgres) return;
   if (authSchemaReady) return;
 
   if (!authSchemaEnsuring) {
@@ -432,7 +439,7 @@ router.post('/forgot-password', [
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     await connection.query('DELETE FROM password_resets WHERE user_id = ?', [user.id]);
     await connection.query(
-      'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 1 HOUR))',
+      `INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ${passwordResetExpirySql})`,
       [user.id, tokenHash]
     );
     connection.release();

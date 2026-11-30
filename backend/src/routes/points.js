@@ -2,6 +2,7 @@ import express from 'express';
 import crypto from 'crypto';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import { wcRequest, createCoupon, getCoupon, deleteCoupon } from '../lib/woocommerce.js';
 import { sendMail } from '../lib/mailer.js';
@@ -10,6 +11,8 @@ import { logActivity } from '../lib/client-activity-log.js';
 const router = express.Router();
 
 export async function ensurePointsSchema(connection) {
+  // PostgreSQL is provisioned by the one-time migration, not MySQL DDL.
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS points_settings (
       id INT DEFAULT 1 PRIMARY KEY,
@@ -101,14 +104,23 @@ async function awardRulePoints(connection, { clientId, points, referenceType, re
   const reward = Math.max(0, Math.round(Number(points) || 0));
   if (!reward) return false;
   const [existing] = await connection.query(
-    'SELECT id FROM points_transactions WHERE client_id = ? AND reference_type = ? AND reference_id <=> ? LIMIT 1',
+    `SELECT id FROM points_transactions WHERE client_id = ? AND reference_type = ? AND reference_id ${isPostgres ? 'IS NOT DISTINCT FROM' : '<=>'} ? LIMIT 1`,
     [clientId, referenceType, referenceId ?? null],
   );
   if (existing.length) return false;
-  await connection.query(
-    `INSERT INTO client_points (client_id, total_points) VALUES (?, ?)
-     ON DUPLICATE KEY UPDATE total_points = total_points + ?`, [clientId, reward, reward],
-  );
+  if (isPostgres) {
+    await connection.query(
+      `INSERT INTO client_points (client_id, total_points) VALUES (?, ?)
+       ON CONFLICT (client_id) DO UPDATE SET total_points = client_points.total_points + EXCLUDED.total_points`,
+      [clientId, reward],
+    );
+  } else {
+    await connection.query(
+      `INSERT INTO client_points (client_id, total_points) VALUES (?, ?)
+       ON DUPLICATE KEY UPDATE total_points = total_points + ?`,
+      [clientId, reward, reward],
+    );
+  }
   await connection.query(
     `INSERT INTO points_transactions (client_id, type, points, description, reference_id, reference_type)
      VALUES (?, 'earned', ?, ?, ?, ?)`, [clientId, reward, description, referenceId ?? null, referenceType],
@@ -207,11 +219,19 @@ export async function awardPoints(connection, { clientId, planId, paymentId, poi
       if (existing) return;
     }
 
-    await connection.query(
-      `INSERT INTO client_points (client_id, total_points) VALUES (?, ?)
-       ON DUPLICATE KEY UPDATE total_points = total_points + ?`,
-      [clientId, reward, reward]
-    );
+    if (isPostgres) {
+      await connection.query(
+        `INSERT INTO client_points (client_id, total_points) VALUES (?, ?)
+         ON CONFLICT (client_id) DO UPDATE SET total_points = client_points.total_points + EXCLUDED.total_points`,
+        [clientId, reward]
+      );
+    } else {
+      await connection.query(
+        `INSERT INTO client_points (client_id, total_points) VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE total_points = total_points + ?`,
+        [clientId, reward, reward]
+      );
+    }
     await connection.query(
       `INSERT INTO points_transactions (client_id, type, points, description, reference_id, reference_type)
        VALUES (?, 'earned', ?, ?, ?, 'payment')`,
@@ -577,11 +597,19 @@ router.post('/award', authenticateToken, authorizeRole(['coach', 'admin']), [
       return res.status(400).json({ message: 'Δεν μπορείς να αφαιρέσεις περισσότερους πόντους από τους διαθέσιμους.' });
     }
 
-    await connection.query(
-      `INSERT INTO client_points (client_id, total_points) VALUES (?, ?)
-       ON DUPLICATE KEY UPDATE total_points = total_points + ?`,
-      [clientId, points, points]
-    );
+    if (isPostgres) {
+      await connection.query(
+        `INSERT INTO client_points (client_id, total_points) VALUES (?, ?)
+         ON CONFLICT (client_id) DO UPDATE SET total_points = client_points.total_points + EXCLUDED.total_points`,
+        [clientId, points]
+      );
+    } else {
+      await connection.query(
+        `INSERT INTO client_points (client_id, total_points) VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE total_points = total_points + ?`,
+        [clientId, points, points]
+      );
+    }
     await connection.query(
       `INSERT INTO points_transactions (client_id, type, points, description)
        VALUES (?, 'adjusted', ?, ?)`,

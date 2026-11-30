@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authorizeRole } from '../middleware/auth.js';
 import { notifyCoaches, notifyUser, ensureMessagesSchema } from './clients.js';
 import { getEmailTemplate, sendMail } from '../lib/mailer.js';
@@ -80,6 +81,12 @@ function answersFromLegacyEntries(entries, questions) {
 }
 
 async function ensurePublishedUpdateForm(connection) {
+  if (isPostgres) {
+    const [[published]] = await connection.query(
+      "SELECT id FROM update_forms WHERE kind = 'weekly' AND status = 'published' ORDER BY version DESC LIMIT 1",
+    );
+    return published?.id || null;
+  }
   await connection.query(`
     CREATE TABLE IF NOT EXISTS update_forms (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -172,6 +179,7 @@ async function ensurePublishedUpdateForm(connection) {
 }
 
 export async function ensureMonthlyReviewSchema(connection) {
+  if (isPostgres) return;
   // Reuse the form storage initialisation, which also upgrades existing
   // installations from a single weekly draft to one draft per form kind.
   await ensurePublishedUpdateForm(connection);
@@ -417,8 +425,9 @@ async function getOrCreateUpdateDraft(connection) {
   if (drafts[0]) return drafts[0];
   const [publishedRows] = await connection.query("SELECT * FROM update_forms WHERE kind = 'weekly' AND status = 'published' ORDER BY version DESC LIMIT 1");
   const source = publishedRows[0] || { version: 0, definition: defaultUpdateForm };
+  const returningId = isPostgres ? ' RETURNING id' : '';
   const [created] = await connection.query(
-    "INSERT INTO update_forms (kind, version, status, definition) VALUES ('weekly', ?, 'draft', ?)",
+    `INSERT INTO update_forms (kind, version, status, definition) VALUES ('weekly', ?, 'draft', ?)${returningId}`,
     [Number(source.version || 0) + 1, JSON.stringify(parseFormDefinition(source.definition) || defaultUpdateForm)],
   );
   const [rows] = await connection.query('SELECT * FROM update_forms WHERE id = ?', [created.insertId]);
@@ -431,8 +440,9 @@ async function getOrCreateMonthlyReviewDraft(connection) {
   if (drafts[0]) return drafts[0];
   const [publishedRows] = await connection.query("SELECT * FROM update_forms WHERE kind = 'monthly' AND status = 'published' ORDER BY version DESC LIMIT 1");
   const source = publishedRows[0] || { version: 0, definition: defaultMonthlyReviewForm };
+  const returningId = isPostgres ? ' RETURNING id' : '';
   const [created] = await connection.query(
-    "INSERT INTO update_forms (kind, version, status, definition) VALUES ('monthly', ?, 'draft', ?)",
+    `INSERT INTO update_forms (kind, version, status, definition) VALUES ('monthly', ?, 'draft', ?)${returningId}`,
     [Number(source.version || 0) + 1, JSON.stringify(parseFormDefinition(source.definition) || defaultMonthlyReviewForm)],
   );
   const [rows] = await connection.query('SELECT * FROM update_forms WHERE id = ?', [created.insertId]);
@@ -632,6 +642,9 @@ async function ensureStandardUpdateQuestions(connection) {
 // migrates that table to the flexible question/answer shape used here; the old photos
 // table is left in place, orphaned, rather than dropped.
 export async function ensureWeeklyUpdateSchema(connection) {
+  // The PostgreSQL database is provisioned by the explicit migration. Runtime
+  // MySQL DDL below must never run against it.
+  if (isPostgres) return;
   for (const statement of [
     'ALTER TABLE clients ADD COLUMN is_demo TINYINT(1) NOT NULL DEFAULT 0',
     'ALTER TABLE clients ADD COLUMN demo_updates_enabled TINYINT(1) NOT NULL DEFAULT 0',
@@ -1430,14 +1443,16 @@ router.get('/monthly-review', authorizeRole(['client']), async (req, res) => {
   try {
     connection = await pool.getConnection();
     await ensureMonthlyReviewSchema(connection);
+    const currentDateSql = isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
+    const daysRemainingExpression = isPostgres ? '(subscription.end_date - CURRENT_DATE)' : 'DATEDIFF(subscription.end_date, CURDATE())';
     const [[review]] = await connection.query(
       `SELECT review.*, form.definition, subscription.end_date AS subscriptionEndDate,
-              DATEDIFF(subscription.end_date, CURDATE()) AS daysRemaining
+              ${daysRemainingExpression} AS daysRemaining
        FROM monthly_reviews review
        INNER JOIN update_forms form ON form.id = review.form_version_id
        LEFT JOIN subscriptions subscription ON subscription.client_id = review.client_id
          AND subscription.status IN ('active', 'expiring_soon')
-         AND subscription.start_date <= CURDATE() AND subscription.end_date >= CURDATE()
+         AND subscription.start_date <= ${currentDateSql} AND subscription.end_date >= ${currentDateSql}
        WHERE review.client_id = ? AND review.status <> 'expired'
        ORDER BY review.period_end DESC, review.id DESC LIMIT 1`,
       [req.user.id],
@@ -1623,8 +1638,11 @@ router.get('/form', authorizeRole(['client']), async (req, res) => {
        ORDER BY week_start DESC, id DESC LIMIT 1`,
       [req.user.id, weekStart],
     );
+    const timelyWeekProjection = isPostgres
+      ? 'week_start AS "weekStart"'
+      : "DATE_FORMAT(week_start, '%Y-%m-%d') AS weekStart";
     const [timelyUpdates] = await connection.query(
-      `SELECT DATE_FORMAT(week_start, '%Y-%m-%d') AS weekStart
+      `SELECT ${timelyWeekProjection}
        FROM weekly_updates
        WHERE client_id = ? AND status = 'submitted' AND on_time = 1 AND week_start < ?
        ORDER BY week_start DESC, id DESC LIMIT 52`,
@@ -1692,8 +1710,9 @@ router.put('/draft', authorizeRole(['client']), async (req, res) => {
     if (updateId) {
       await connection.query('UPDATE weekly_updates SET answers = ?, auto_snapshot = ?, form_id = ?, status = \'draft\', submitted_at = NULL WHERE id = ?', [JSON.stringify(answers), JSON.stringify(snapshot), published.id, updateId]);
     } else {
+      const returningId = isPostgres ? ' RETURNING id' : '';
       const [result] = await connection.query(
-        "INSERT INTO weekly_updates (client_id, form_id, week_start, answers, auto_snapshot, status, submitted_at) VALUES (?, ?, ?, ?, ?, 'draft', NULL)",
+        `INSERT INTO weekly_updates (client_id, form_id, week_start, answers, auto_snapshot, status, submitted_at) VALUES (?, ?, ?, ?, ?, 'draft', NULL)${returningId}`,
         [req.user.id, published.id, weekStart, JSON.stringify(answers), JSON.stringify(snapshot)],
       );
       updateId = result.insertId;
@@ -1742,7 +1761,8 @@ router.post('/submit-form', authorizeRole(['client']), upload.array('files', 12)
     if (updateId) {
       await connection.query(`UPDATE weekly_updates SET answers = ?, status = 'submitted', score = ?, weekly_score = ?, score_tier_title = ?, on_time = ?, is_timely = ?, submitted_at = NOW() WHERE id = ?`, [JSON.stringify(answers), result.score, result.score, result.tier?.title || null, timing.isTimely ? 1 : 0, timing.isTimely ? 1 : 0, updateId]);
     } else {
-      const [created] = await connection.query(`INSERT INTO weekly_updates (client_id, form_id, week_start, answers, auto_snapshot, status, score, weekly_score, score_tier_title, on_time, is_timely, submitted_at) VALUES (?, ?, ?, ?, '{}', 'submitted', ?, ?, ?, ?, ?, NOW())`, [req.user.id, formRow.formId, weekStart, JSON.stringify(answers), result.score, result.score, result.tier?.title || null, timing.isTimely ? 1 : 0, timing.isTimely ? 1 : 0]);
+      const returningId = isPostgres ? ' RETURNING id' : '';
+      const [created] = await connection.query(`INSERT INTO weekly_updates (client_id, form_id, week_start, answers, auto_snapshot, status, score, weekly_score, score_tier_title, on_time, is_timely, submitted_at) VALUES (?, ?, ?, ?, '{}', 'submitted', ?, ?, ?, ?, ?, NOW())${returningId}`, [req.user.id, formRow.formId, weekStart, JSON.stringify(answers), result.score, result.score, result.tier?.title || null, timing.isTimely ? 1 : 0, timing.isTimely ? 1 : 0]);
       updateId = created.insertId;
     }
     if (req.files?.length) await connection.query(

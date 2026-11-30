@@ -1,6 +1,7 @@
 const EVENT_CATEGORIES = new Set(['update', 'workout', 'payment', 'points', 'plan', 'message', 'account']);
 const EVENT_STATUSES = new Set(['pending', 'done', 'problem']);
 let schemaReady = false;
+const isPostgres = (process.env.DB_DIALECT || 'mysql').trim().toLowerCase() === 'postgres';
 
 function inferEvent(action = '') {
   const value = String(action).toLocaleLowerCase('en-US');
@@ -14,6 +15,10 @@ function inferEvent(action = '') {
 }
 
 export async function ensureClientActivityLogSchema(connection) {
+  if (isPostgres) {
+    schemaReady = true;
+    return;
+  }
   if (schemaReady) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS activity_events (

@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import fs from 'fs';
 import { pool } from './index.js';
+import { isPostgres } from './database/pool.js';
 import { getEmailTemplate, sendMail } from './lib/mailer.js';
 import { updateReminderEmail } from './lib/email-templates.js';
 import { ensureSettingsSchema } from './routes/settings.js';
@@ -10,6 +11,12 @@ import { ensureClientActivityLogSchema, logActivity } from './lib/client-activit
 import { ensureMonthlyReviewSchema } from './routes/weekly-updates.js';
 
 const MONTHLY_REVIEW_URL = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/client/monthly-review`;
+const postgresCronsEnabled = !isPostgres || process.env.POSTGRES_ENABLE_CRONS === 'true';
+
+function scheduleWhenReady(...args) {
+  if (!postgresCronsEnabled) return { stop() {} };
+  return cron.schedule(...args);
+}
 
 function formatGreekDate(value) {
   return new Intl.DateTimeFormat('el-GR', { day: 'numeric', month: 'long' }).format(new Date(value));
@@ -245,7 +252,7 @@ async function runSubscriptionStatus() {
 
 // ─── CRON 2 ──────────────────────────────────────────────────────────────────
 // Daily 01:00 — keep only the 3 most recent progress updates worth of photos per client
-cron.schedule('0 1 * * *', async () => {
+scheduleWhenReady('0 1 * * *', async () => {
   console.log('[CRON] Running photo cleanup...');
   try {
     const connection = await pool.getConnection();
@@ -302,7 +309,7 @@ cron.schedule('0 1 * * *', async () => {
 // Daily 09:00 — coach reminder for subscriptions expiring in 3 days.
 // Client reminders are managed by the configurable subscription_expiry job,
 // which respects the client's Push/Email preferences.
-cron.schedule('0 9 * * *', async () => {
+scheduleWhenReady('0 9 * * *', async () => {
   console.log('[CRON] Running expiry notifications...');
   try {
     const connection = await pool.getConnection();
@@ -557,7 +564,7 @@ export async function runBirthdayNotifications() {
   }
 }
 
-cron.schedule('5 9 * * *', () => { void runBirthdayNotifications(); }, { timezone: 'Europe/Athens' });
+scheduleWhenReady('5 9 * * *', () => { void runBirthdayNotifications(); }, { timezone: 'Europe/Athens' });
 
 async function runDiscordRoleSync() {
   console.log('[CRON] Running Discord role sync...');
@@ -602,8 +609,8 @@ async function runDiscordRoleSync() {
   }
 }
 
-cron.schedule('* * * * *', () => { void runDiscordRoleSync(); }, { timezone: 'Europe/Athens' });
-cron.schedule('10 8 * * *', () => { void runMonthlyReviewLifecycle(); }, { timezone: 'Europe/Athens' });
+scheduleWhenReady('* * * * *', () => { void runDiscordRoleSync(); }, { timezone: 'Europe/Athens' });
+scheduleWhenReady('10 8 * * *', () => { void runMonthlyReviewLifecycle(); }, { timezone: 'Europe/Athens' });
 
 const cronJobs = new Map();
 const managedCronJobs = new Map([
@@ -626,13 +633,17 @@ export async function rescheduleJob(jobKey, hour, minute, isActive, conn) {
   if (!runner || !isActive) return;
 
   const schedule = `${Number(minute)} ${Number(hour)} * * *`;
-  const task = cron.schedule(schedule, () => {
+  const task = scheduleWhenReady(schedule, () => {
     void runner();
   }, { timezone: 'Europe/Athens' });
   cronJobs.set(jobKey, task);
 }
 
 async function loadCronSchedules() {
+  if (!postgresCronsEnabled) {
+    console.warn('[CRON] PostgreSQL cron jobs are disabled until their queries are ported.');
+    return;
+  }
   let connection;
   try {
     connection = await pool.getConnection();
@@ -659,4 +670,4 @@ async function loadCronSchedules() {
 }
 
 void loadCronSchedules();
-console.log('Cron jobs registered');
+console.log(postgresCronsEnabled ? 'Cron jobs registered' : 'Cron jobs deferred for PostgreSQL compatibility');

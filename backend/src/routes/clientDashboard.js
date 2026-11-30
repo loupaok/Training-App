@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authorizeRole } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -31,6 +32,7 @@ const upload = multer({
 });
 
 async function ensureClientDashboardSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS training_plan_days (
       id INT AUTO_INCREMENT PRIMARY KEY,

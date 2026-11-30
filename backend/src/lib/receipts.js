@@ -1,4 +1,5 @@
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { canIssueReceiptForPayment, formatReceiptNumber, nextReceiptSequence } from './receipt-logic.js';
 import { generateReceiptPdf } from './receipt-pdf.js';
 import { sendMail } from './mailer.js';
@@ -10,6 +11,10 @@ let schemaReady = false;
 export { canIssueReceiptForPayment, formatReceiptNumber, nextReceiptSequence } from './receipt-logic.js';
 
 export async function ensureReceiptSchema(connection) {
+  if (isPostgres) {
+    schemaReady = true;
+    return;
+  }
   if (schemaReady) return;
   await connection.query(`CREATE TABLE IF NOT EXISTS business_settings (
     id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
@@ -98,8 +103,8 @@ export async function sendReceiptEmail(receiptId, changedBy = null) {
     if (mailResult?.skipped) return mailResult;
     await connection.query(
       `INSERT INTO receipt_revisions (receipt_id, version, changed_by, change_type, emailed, diff)
-       VALUES (?, ?, ?, 'emailed', 1, JSON_OBJECT('email', ?))`,
-      [receipt.id, receipt.version, changedBy, receipt.email],
+       VALUES (?, ?, ?, 'emailed', 1, ${isPostgres ? '?::jsonb' : "JSON_OBJECT('email', ?)"})`,
+      [receipt.id, receipt.version, changedBy, isPostgres ? JSON.stringify({ email: receipt.email }) : receipt.email],
     );
     return { sent: true, email: receipt.email, number: receipt.number };
   } finally { connection.release(); }
@@ -153,17 +158,20 @@ export async function issueReceipt(paymentId) {
        LEFT JOIN subscriptions s ON s.id = p.subscription_id WHERE p.id = ? FOR UPDATE`, [paymentId]);
     if (!payment) throw new Error(`Payment ${paymentId} was not found`);
     if (!canIssueReceiptForPayment(payment.status)) { await connection.commit(); return { created: false, skipped: true, reason: `payment_status_${payment.status}` }; }
-    const [[yearRow]] = await connection.query('SELECT YEAR(CURDATE()) AS year');
+    const [[yearRow]] = await connection.query(isPostgres ? 'SELECT EXTRACT(YEAR FROM CURRENT_DATE)::int AS year' : 'SELECT YEAR(CURDATE()) AS year');
     const allocation = nextReceiptSequence(settings, yearRow.year);
     const number = formatReceiptNumber(settings.prefix, allocation.year, allocation.sequence);
     const [[business]] = await connection.query('SELECT * FROM business_settings WHERE id = 1 LIMIT 1');
     const snapshot = await buildSnapshot(connection, payment, business, settings);
     const [created] = await connection.query(
-      `INSERT INTO receipts (number, payment_id, client_id, status, version, snapshot) VALUES (?, ?, ?, 'issued', 1, ?)`,
+      `INSERT INTO receipts (number, payment_id, client_id, status, version, snapshot) VALUES (?, ?, ?, 'issued', 1, ?)${isPostgres ? ' RETURNING id' : ''}`,
       [number, payment.id, payment.client_id, JSON.stringify(snapshot)]);
     await connection.query('UPDATE receipt_settings SET next_number = ?, sequence_year = ? WHERE id = 1', [allocation.nextNumber, allocation.year]);
     await connection.query(`INSERT INTO receipt_revisions (receipt_id, version, change_type, diff)
-      VALUES (?, 1, 'created', JSON_OBJECT('number', ?, 'paymentId', ?))`, [created.insertId, number, payment.id]);
+      VALUES (?, 1, 'created', ${isPostgres ? '?::jsonb' : "JSON_OBJECT('number', ?, 'paymentId', ?)"})`,
+    isPostgres
+      ? [created.insertId, JSON.stringify({ number, paymentId: payment.id })]
+      : [created.insertId, number, payment.id]);
     await connection.commit();
     const result = { id: created.insertId, number, status: 'issued', version: 1, created: true };
     if (Boolean(settings.email_enabled)) {
@@ -186,19 +194,21 @@ export async function voidAndReissueReceipt(receiptId, reason, changedBy) {
     if (!current) throw new Error('Receipt not found');
     if (current.status !== 'issued') throw new Error('Only issued receipts can be reissued');
     const [[settings]] = await connection.query('SELECT * FROM receipt_settings WHERE id = 1 FOR UPDATE');
-    const [[yearRow]] = await connection.query('SELECT YEAR(CURDATE()) AS year');
+    const [[yearRow]] = await connection.query(isPostgres ? 'SELECT EXTRACT(YEAR FROM CURRENT_DATE)::int AS year' : 'SELECT YEAR(CURDATE()) AS year');
     const allocation = nextReceiptSequence(settings, yearRow.year);
     const number = formatReceiptNumber(settings.prefix, allocation.year, allocation.sequence);
     const [replacement] = await connection.query(
       `INSERT INTO receipts (number, payment_id, client_id, status, version, snapshot)
-       VALUES (?, ?, ?, 'issued', ?, ?)`,
+       VALUES (?, ?, ?, 'issued', ?, ?)${isPostgres ? ' RETURNING id' : ''}`,
       [number, current.payment_id, current.client_id, Number(current.version) + 1, current.snapshot],
     );
     const note = String(reason || 'Επανέκδοση απόδειξης');
     await connection.query("UPDATE receipts SET status='void', voided_at=NOW(), void_reason=?, replaced_by_id=? WHERE id=?", [note, replacement.insertId, current.id]);
     await connection.query('UPDATE receipt_settings SET next_number=?, sequence_year=? WHERE id=1', [allocation.nextNumber, allocation.year]);
-    await connection.query(`INSERT INTO receipt_revisions (receipt_id, version, changed_by, change_type, diff) VALUES (?, ?, ?, 'voided', JSON_OBJECT('reason', ?, 'replacedById', ?))`, [current.id, current.version, changedBy || null, note, replacement.insertId]);
-    await connection.query(`INSERT INTO receipt_revisions (receipt_id, version, changed_by, change_type, diff) VALUES (?, ?, ?, 'reissued', JSON_OBJECT('replacesReceiptId', ?, 'reason', ?))`, [replacement.insertId, Number(current.version) + 1, changedBy || null, current.id, note]);
+    await connection.query(`INSERT INTO receipt_revisions (receipt_id, version, changed_by, change_type, diff) VALUES (?, ?, ?, 'voided', ${isPostgres ? '?::jsonb' : "JSON_OBJECT('reason', ?, 'replacedById', ?)"})`,
+      isPostgres ? [current.id, current.version, changedBy || null, JSON.stringify({ reason: note, replacedById: replacement.insertId })] : [current.id, current.version, changedBy || null, note, replacement.insertId]);
+    await connection.query(`INSERT INTO receipt_revisions (receipt_id, version, changed_by, change_type, diff) VALUES (?, ?, ?, 'reissued', ${isPostgres ? '?::jsonb' : "JSON_OBJECT('replacesReceiptId', ?, 'reason', ?)"})`,
+      isPostgres ? [replacement.insertId, Number(current.version) + 1, changedBy || null, JSON.stringify({ replacesReceiptId: current.id, reason: note })] : [replacement.insertId, Number(current.version) + 1, changedBy || null, current.id, note]);
     await connection.commit();
     return { id: replacement.insertId, number, version: Number(current.version) + 1, replacesReceiptId: current.id };
   } catch (error) { await connection.rollback(); throw error; }

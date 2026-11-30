@@ -2,6 +2,7 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import { COMMON_FEATURE_SEED, PACKAGE_DURATION_SEED, PACKAGE_SEED, calculateDurationDiscount, calculateDurationSavingCents, calculatePackagePriceCents } from '../lib/packages.js';
 import { ensurePointsSchema } from './points.js';
@@ -25,6 +26,7 @@ const parseOfferFeatures = (value) => {
 };
 
 export async function ensurePackagesSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`CREATE TABLE IF NOT EXISTS package_durations (
     id INT AUTO_INCREMENT PRIMARY KEY, months TINYINT NOT NULL UNIQUE, base_price_cents INT NOT NULL,
     title VARCHAR(120) NULL, label VARCHAR(80) NULL, is_active TINYINT(1) NOT NULL DEFAULT 1, sort_order INT NOT NULL DEFAULT 0,
@@ -310,6 +312,7 @@ const defaultPlans = [
 ];
 
 export async function ensurePricingPlansSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS pricing_plans (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -367,6 +370,7 @@ export async function ensurePricingPlansSchema(connection) {
 }
 
 export async function ensurePaymentSettingsSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS payment_settings (
       id TINYINT PRIMARY KEY,
