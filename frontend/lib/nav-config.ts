@@ -25,6 +25,7 @@ import {
   Clock,
   Menu,
   Target,
+  ReceiptText,
   type LucideIcon,
 } from "lucide-react";
 
@@ -86,6 +87,7 @@ export const coachNavSections: CoachNavSection[] = [
       { key: "automations", label: "Emails & Αυτοματισμοί", path: "/coach/automations", icon: Clock },
       { key: "menu", label: "Μενού", path: "/coach/menu", icon: Menu },
       { key: "points", label: "Πόντοι & Rewards", path: "/coach/points", icon: Target },
+      { key: "receipts", label: "Αποδείξεις", path: "/coach/receipts", icon: ReceiptText, adminOnly: true },
     ],
   },
   {

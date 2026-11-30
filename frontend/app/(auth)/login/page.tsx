@@ -126,7 +126,7 @@ export default function LoginPage() {
                 <Link href="/forgot-password" className="self-end text-[13px] font-semibold text-[#d0d0d0] hover:underline lg:hidden">Ξέχασες τον κωδικό;</Link>
               </div>
 
-              <label className="hidden w-fit cursor-pointer items-center gap-2.5 lg:flex" style={{ fontSize: "13px", color: "#444444" }}>
+              <label className="flex w-fit cursor-pointer items-center gap-2.5 text-[#d0d0d0] lg:text-[#444444]" style={{ fontSize: "13px" }}>
                 <Checkbox
                   checked={remember}
                   onCheckedChange={(value) => setRemember(value === true)}

@@ -314,6 +314,8 @@ router.put('/smtp', [
   body('secure').isBoolean(),
   body('username').trim().isLength({ max: 255 }),
   body('password').optional().isString().isLength({ max: 2000 }),
+  body('deliveryProvider').optional().isIn(['smtp', 'brevo_api']),
+  body('brevoApiKey').optional().isString().isLength({ max: 2000 }),
   body('fromEmail').trim().isEmail().isLength({ max: 255 }),
   body('fromName').trim().isLength({ max: 255 }),
 ], async (req, res) => {

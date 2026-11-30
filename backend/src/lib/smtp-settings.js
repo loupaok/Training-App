@@ -1,12 +1,15 @@
 import crypto from 'crypto';
 
 const defaults = {
-  host: process.env.SMTP_HOST || 'smtp.office365.com',
+  // Brevo is the default transactional provider. A saved setting (or SMTP_HOST)
+  // always takes precedence, so existing Microsoft/SMTP2GO installations stay intact.
+  host: process.env.SMTP_HOST || 'smtp-relay.brevo.com',
   port: Number.parseInt(process.env.SMTP_PORT, 10) || 587,
   secure: process.env.SMTP_SECURE === 'true',
   username: process.env.SMTP_USER || '',
   fromEmail: process.env.EMAIL_FROM || process.env.SMTP_USER || '',
   fromName: process.env.EMAIL_FROM_NAME || '',
+  deliveryProvider: process.env.BREVO_API_KEY ? 'brevo_api' : 'smtp',
 };
 
 function encryptionKey() {
@@ -43,12 +46,22 @@ export async function ensureSmtpSettingsSchema(connection) {
       secure BOOLEAN NOT NULL DEFAULT FALSE,
       username VARCHAR(255) NOT NULL DEFAULT '',
       password_encrypted TEXT NULL,
+      delivery_provider VARCHAR(32) NOT NULL DEFAULT 'smtp',
+      brevo_api_key_encrypted TEXT NULL,
       from_email VARCHAR(255) NOT NULL DEFAULT '',
       from_name VARCHAR(255) NOT NULL DEFAULT '',
       updated_by INT NULL,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     )
   `);
+  for (const statement of [
+    "ALTER TABLE smtp_settings ADD COLUMN delivery_provider VARCHAR(32) NOT NULL DEFAULT 'smtp' AFTER password_encrypted",
+    'ALTER TABLE smtp_settings ADD COLUMN brevo_api_key_encrypted TEXT NULL AFTER delivery_provider',
+  ]) {
+    try { await connection.query(statement); } catch (error) {
+      if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
+  }
 }
 
 async function getRow(connection) {
@@ -67,6 +80,8 @@ export async function getSmtpSettingsForAdmin(connection) {
     fromEmail: row?.from_email || defaults.fromEmail,
     fromName: row?.from_name || defaults.fromName,
     hasPassword: Boolean(row?.password_encrypted || process.env.SMTP_PASS),
+    deliveryProvider: row?.delivery_provider === 'brevo_api' ? 'brevo_api' : defaults.deliveryProvider,
+    hasBrevoApiKey: Boolean(row?.brevo_api_key_encrypted || process.env.BREVO_API_KEY),
     updatedAt: row?.updated_at || null,
   };
 }
@@ -74,14 +89,18 @@ export async function getSmtpSettingsForAdmin(connection) {
 export async function saveSmtpSettings(connection, values, userId) {
   const current = await getRow(connection);
   const password = String(values.password || '').trim();
+  const brevoApiKey = String(values.brevoApiKey || '').trim();
   const passwordEncrypted = password ? encrypt(password) : current?.password_encrypted || null;
+  const brevoApiKeyEncrypted = brevoApiKey ? encrypt(brevoApiKey) : current?.brevo_api_key_encrypted || null;
+  const deliveryProvider = values.deliveryProvider === 'brevo_api' ? 'brevo_api' : 'smtp';
   await connection.query(
-    `INSERT INTO smtp_settings (id, host, port, secure, username, password_encrypted, from_email, from_name, updated_by)
-     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO smtp_settings (id, host, port, secure, username, password_encrypted, delivery_provider, brevo_api_key_encrypted, from_email, from_name, updated_by)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE host = VALUES(host), port = VALUES(port), secure = VALUES(secure),
        username = VALUES(username), password_encrypted = VALUES(password_encrypted),
+       delivery_provider = VALUES(delivery_provider), brevo_api_key_encrypted = VALUES(brevo_api_key_encrypted),
        from_email = VALUES(from_email), from_name = VALUES(from_name), updated_by = VALUES(updated_by)`,
-    [values.host.trim(), Number(values.port), values.secure ? 1 : 0, values.username.trim(), passwordEncrypted, values.fromEmail.trim(), values.fromName.trim(), userId],
+    [values.host.trim(), Number(values.port), values.secure ? 1 : 0, values.username.trim(), passwordEncrypted, deliveryProvider, brevoApiKeyEncrypted, values.fromEmail.trim(), values.fromName.trim(), userId],
   );
   return getSmtpSettingsForAdmin(connection);
 }
@@ -95,7 +114,7 @@ export async function getRuntimeSmtpSettings(connection) {
   }
   try {
     const row = await getRow(connection);
-    if (!row) return { ...defaults, password: process.env.SMTP_PASS || '' };
+    if (!row) return { ...defaults, password: process.env.SMTP_PASS || '', brevoApiKey: process.env.BREVO_API_KEY || '' };
     return {
       host: row.host || defaults.host,
       port: Number(row.port || defaults.port),
@@ -104,6 +123,8 @@ export async function getRuntimeSmtpSettings(connection) {
       password: decrypt(row.password_encrypted) || process.env.SMTP_PASS || '',
       fromEmail: row.from_email || row.username || defaults.fromEmail,
       fromName: row.from_name || defaults.fromName,
+      deliveryProvider: row.delivery_provider === 'brevo_api' ? 'brevo_api' : defaults.deliveryProvider,
+      brevoApiKey: decrypt(row.brevo_api_key_encrypted) || process.env.BREVO_API_KEY || '',
     };
   } finally {
     if (ownConnection) connection.release();

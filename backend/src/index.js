@@ -37,9 +37,11 @@ import cycleRoutes from './routes/cycles.js';
 import nutritionCycleRoutes from './routes/nutrition-cycle.js';
 import clientNutritionCycleRoutes from './routes/client-nutrition-cycle.js';
 import discordSettingsRoutes from './routes/discord-settings.js';
+import receiptRoutes from './routes/receipts.js';
 import { authenticateToken, isClient, isCoach } from './middleware/auth.js';
 import { ensureAuthSchema } from './routes/auth.js';
 import { ensureClientActivityLogSchema } from './lib/client-activity-log.js';
+import { ensureReceiptSchema } from './lib/receipts.js';
 
 dotenv.config();
 
@@ -185,6 +187,7 @@ async function testConnection() {
     const connection = await pool.getConnection();
     await ensureAuthSchema(connection);
     await ensureClientActivityLogSchema(connection);
+    await ensureReceiptSchema(connection);
     console.log('✓ Database connected successfully');
     connection.release();
   } catch (err) {
@@ -233,6 +236,7 @@ app.use('/api/discord', discordRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/cycles', cycleRoutes);
 app.use('/api/discord-settings', discordSettingsRoutes);
+app.use('/api/receipts', receiptRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

@@ -28,6 +28,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@fontsource/noto-sans": "^5.3.0",
     "axios": "^1.21.1",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
@@ -39,10 +40,11 @@
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.1",
-    "mysql2": "^3.24.6",
-    "node-cron": "^3.0.2",
-    "nodemailer": "^10.6.1",
-    "sharp": "^0.35.5",
+    "mysql2": "3.26.0",
+    "node-cron": "4.6.0",
+    "nodemailer": "10.6.2",
+    "pdfkit": "^0.21.0",
+    "sharp": "0.35.6",
     "web-push": "^3.6.7"
   },
   "devDependencies": {

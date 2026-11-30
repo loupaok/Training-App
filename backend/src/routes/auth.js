@@ -348,7 +348,7 @@ router.post('/login', [
     const { email, password } = req.body;
     // Native apps keep their own persistent secure storage regardless of this
     // checkbox — only the browser's cookie-based session honors "remember me".
-    const remember = isNativeClient(req) ? true : req.body.remember !== false;
+    const remember = req.body.remember !== false;
 
     const [users] = await connection.query(
       `SELECT id, email, password, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions

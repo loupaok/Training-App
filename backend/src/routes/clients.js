@@ -21,6 +21,7 @@ import { ensureDiscordSchema } from './discord.js';
 import { addRole, getActiveRoleId, removeRole } from '../lib/discord.js';
 import { optimizeUploadedImage, optimizeUploadedImages } from '../utils/image-optimization.js';
 import { ensurePaymentSettingsSchema, ensurePackagesSchema, getPackageQuote, getPaymentSettings } from './pricingPlans.js';
+import { issueReceipt } from '../lib/receipts.js';
 import { registerClientIntakePhotos, registerWeeklyUpdatePhotos } from './media.js';
 
 const router = express.Router();
@@ -196,6 +197,17 @@ async function getSelectedSubscriptionPlan(connection, slug) {
 
 const paymentFrontendUrl = () => (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
 
+async function issueReceiptBestEffort(paymentId) {
+  try {
+    return await issueReceipt(paymentId);
+  } catch (error) {
+    // A receipt is important, but a temporary receipt/database issue must never
+    // reverse a completed payment. Opening the receipt later can retry safely.
+    console.error(`Receipt issuance failed for payment #${paymentId}:`, error.message);
+    return null;
+  }
+}
+
 async function finalizeOnlinePayment(paymentId, providerReference) {
   const connection = await pool.getConnection();
   try {
@@ -216,6 +228,8 @@ async function finalizeOnlinePayment(paymentId, providerReference) {
     if (!payment) throw new Error('Payment not found');
     if (payment.status === 'completed' || payment.status === 'confirmed') {
       await connection.commit();
+      // A provider retry can safely heal a previous best-effort receipt failure.
+      if (payment.status === 'completed') await issueReceiptBestEffort(payment.id);
       return { alreadyCompleted: true, clientId: payment.client_id };
     }
     if (payment.status !== 'pending') throw new Error('Payment is no longer pending');
@@ -284,6 +298,7 @@ async function finalizeOnlinePayment(paymentId, providerReference) {
       const quote = await getPackageQuote(connection, payment.package_id, payment.duration_months, { visibleOnly: false, includeDeleted: true });
       if (quote) await awardPoints(connection, { clientId: payment.client_id, paymentId: payment.id, pointsOverride: quote.points, planNameOverride: payment.package_name_snapshot || quote.package.name });
     } else if (payment.plan_id) await awardPoints(connection, { clientId: payment.client_id, planId: payment.plan_id, paymentId: payment.id });
+    await issueReceiptBestEffort(payment.id);
     return { alreadyCompleted: false, clientId: payment.client_id };
   } catch (error) {
     await connection.rollback();
@@ -4207,6 +4222,7 @@ router.post('/:id/payments', authorizeRole(['coach', 'admin']), [
       console.error('Discord role sync after manual payment failed:', discordError.message);
     }
     if (plan?.id) await awardPoints(connection, { clientId, planId: plan.id, paymentId: paymentResult.insertId });
+    await issueReceiptBestEffort(paymentResult.insertId);
     res.status(201).json({ message: 'Payment and subscription recorded', id: paymentResult.insertId, subscriptionId });
   } catch (error) {
     await connection.rollback();
@@ -4406,6 +4422,8 @@ router.post('/:id/payments/manual', authorizeRoleOrPermission(['coach', 'admin']
       linkUrl: '/client-billing',
     });
     connection.release();
+
+    await issueReceiptBestEffort(paymentResult.insertId);
 
     res.status(201).json({
       message: 'Η πληρωμή καταχωρήθηκε',
@@ -5436,6 +5454,8 @@ router.post('/:id/approve-payment', authorizeRoleOrPermission(['coach', 'admin']
       if (quote) await awardPoints(connection, { clientId, paymentId: payments[0].id, pointsOverride: quote.points, planNameOverride: payments[0].package_name_snapshot || quote.package.name });
     } else if (payments[0].plan_id) await awardPoints(connection, { clientId, planId: payments[0].plan_id, paymentId: payments[0].id });
     connection.release();
+
+    await issueReceiptBestEffort(payments[0].id);
 
     res.json({
       message: 'Η πληρωμή εγκρίθηκε και ο πελάτης ενεργοποιήθηκε.',

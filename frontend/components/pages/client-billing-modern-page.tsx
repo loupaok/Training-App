@@ -86,6 +86,21 @@ type Payment = {
   privacyPolicyAcceptedAt?: string | null;
   privacyPolicyVersion?: string | null;
 };
+type IssuedReceipt = {
+  id: number;
+  paymentId: number;
+  number: string;
+  status: "issued" | "void";
+  issuedAt: string;
+  snapshot?: {
+    business?: { name?: string | null; tradeName?: string | null; vatNumber?: string | null; address?: string | null; contactEmail?: string | null; phone?: string | null };
+    client?: { name?: string | null; email?: string | null };
+    payment?: { amountCents?: number; currency?: string; method?: string; paidAt?: string | null; referenceNumber?: string | null };
+    subscription?: { packageName?: string | null; periodStart?: string | null; periodEnd?: string | null };
+    pointsAwarded?: number;
+    settings?: { showPeriod?: boolean; showMethod?: boolean; showPoints?: boolean; footerText?: string | null; smallNote?: string | null };
+  };
+};
 type PaymentData = {
   subscription: Subscription | null;
   pendingSubscription?: Subscription | null;
@@ -1634,6 +1649,31 @@ function PaymentHistory({
 }) {
   const [showAll, setShowAll] = useState(false);
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
+  const [receipts, setReceipts] = useState<Record<number, IssuedReceipt>>({});
+  const [receiptDetail, setReceiptDetail] = useState<IssuedReceipt | null>(null);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api.get<{ receipts: IssuedReceipt[] }>("/receipts?limit=100")
+      .then((data) => {
+        if (!active) return;
+        setReceipts(Object.fromEntries(data.receipts.map((receipt) => [receipt.paymentId, receipt])));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!receiptPayment) { setReceiptDetail(null); return; }
+    const receipt = receipts[receiptPayment.id];
+    if (!receipt) { setReceiptDetail(null); return; }
+    let active = true;
+    setReceiptLoading(true);
+    api.get<IssuedReceipt>(`/receipts/${receipt.id}`)
+      .then((data) => { if (active) setReceiptDetail(data); })
+      .catch(() => { if (active) setReceiptDetail(null); })
+      .finally(() => { if (active) setReceiptLoading(false); });
+    return () => { active = false; };
+  }, [receiptPayment, receipts]);
   const visiblePayments = showAll ? payments : payments.slice(0, 5);
   const currentYear = new Date().getFullYear();
   const currentYearTotal = payments
@@ -1716,7 +1756,7 @@ function PaymentHistory({
                       </TableCell>
                       <TableCell className="py-3.5 pr-6">
                         <div className="flex items-center justify-end gap-2">
-                          {["completed", "confirmed"].includes(payment.status) && (
+                          {receipts[payment.id] && (
                             <Button
                               type="button"
                               variant="outline"
@@ -1766,7 +1806,7 @@ function PaymentHistory({
                       {paymentStatusLabel(payment)}
                     </Badge>
                   </div>
-                  {["completed", "confirmed"].includes(payment.status) && (
+                  {receipts[payment.id] && (
                     <Button type="button" variant="outline" onClick={() => setReceiptPayment(payment)} className="mt-3 h-9 w-full rounded-full text-xs font-extrabold">
                       <FileText className="mr-1.5 h-3.5 w-3.5" />Απόδειξη
                     </Button>
@@ -1795,7 +1835,7 @@ function PaymentHistory({
       </CardContent>
       <Dialog open={Boolean(receiptPayment)} onOpenChange={(open) => !open && setReceiptPayment(null)}>
         <DialogContent className="max-w-[560px] rounded-[24px] p-0">
-          {receiptPayment && <ClientPaymentReceipt payment={receiptPayment} clientName={clientName} clientEmail={clientEmail} />}
+          {receiptLoading ? <div className="p-8 text-center text-sm text-muted-foreground">Φόρτωση απόδειξης…</div> : receiptPayment && receiptDetail ? <ClientPaymentReceipt receipt={receiptDetail} payment={receiptPayment} clientName={clientName} clientEmail={clientEmail} /> : <div className="p-8 text-center text-sm text-muted-foreground">Η απόδειξη δεν είναι διαθέσιμη.</div>}
         </DialogContent>
       </Dialog>
     </Card>
@@ -1803,35 +1843,49 @@ function PaymentHistory({
 }
 
 function ClientPaymentReceipt({
+  receipt,
   payment,
   clientName,
   clientEmail,
 }: {
+  receipt: IssuedReceipt;
   payment: Payment;
   clientName: string;
   clientEmail: string;
 }) {
+  const snapshot = receipt.snapshot;
+  const receiptPayment = snapshot?.payment;
+  const subscription = snapshot?.subscription;
+  const displayName = snapshot?.client?.name || clientName;
+  const displayEmail = snapshot?.client?.email || clientEmail;
+  const displayMethod = receiptPayment?.method || payment.method;
+  const displayAmount = receiptPayment?.amountCents != null ? receiptPayment.amountCents / 100 : Number(payment.amount || 0);
+  const displayCurrency = receiptPayment?.currency || payment.currency || "EUR";
   return (
     <div className="overflow-hidden rounded-[24px] bg-card">
       <div className="flex items-start justify-between bg-[#0b0b0b] px-7 py-6 text-white">
         <div>
-          <p className="text-[11px] font-extrabold tracking-[1px] text-neutral-400">SP TEAM</p>
+          <p className="text-[11px] font-extrabold tracking-[1px] text-neutral-400">{snapshot?.business?.tradeName || snapshot?.business?.name || "SP TEAM"}</p>
           <h2 className="mt-1 text-[24px] font-extrabold italic">Απόδειξη πληρωμής</h2>
         </div>
-        <span className="rounded-full bg-accent px-3 py-1.5 text-[11px] font-extrabold text-accent-foreground">#{payment.id}</span>
+        <span className="rounded-full bg-accent px-3 py-1.5 text-[11px] font-extrabold text-accent-foreground">{receipt.number}</span>
       </div>
       <div className="space-y-5 p-7">
         <div className="grid gap-4 rounded-[16px] bg-muted/70 p-4 sm:grid-cols-2">
-          <div><p className="text-[10px] font-extrabold tracking-[.7px] text-muted-foreground">ΠΕΛΑΤΗΣ</p><p className="mt-1 text-sm font-extrabold">{clientName}</p><p className="mt-1 text-xs text-muted-foreground">{clientEmail || "—"}</p></div>
-          <div><p className="text-[10px] font-extrabold tracking-[.7px] text-muted-foreground">ΗΜΕΡΟΜΗΝΙΑ</p><p className="mt-1 text-sm font-extrabold">{formatDate(payment.paidAt || payment.createdAt)}</p><p className="mt-1 text-xs text-muted-foreground">{paymentMethods[payment.method] || payment.method}</p></div>
+          <div><p className="text-[10px] font-extrabold tracking-[.7px] text-muted-foreground">ΠΕΛΑΤΗΣ</p><p className="mt-1 text-sm font-extrabold">{displayName}</p><p className="mt-1 text-xs text-muted-foreground">{displayEmail || "—"}</p></div>
+          <div><p className="text-[10px] font-extrabold tracking-[.7px] text-muted-foreground">ΗΜΕΡΟΜΗΝΙΑ</p><p className="mt-1 text-sm font-extrabold">{formatDate(receipt.issuedAt)}</p><p className="mt-1 text-xs text-muted-foreground">{paymentMethods[displayMethod] || displayMethod}</p></div>
         </div>
         <div className="space-y-3 border-y border-border py-4 text-sm">
-          {payment.planName && <p className="flex justify-between gap-4"><span className="text-muted-foreground">Πλάνο</span><b className="text-right">{payment.planName}</b></p>}
-          <p className="flex justify-between gap-4"><span className="text-muted-foreground">Ποσό</span><b className="text-[22px] font-extrabold italic">{money(payment.amount, payment.currency || "EUR")}</b></p>
-          {payment.referenceNumber && <p className="flex justify-between gap-4"><span className="text-muted-foreground">Κωδικός αναφοράς</span><b className="font-mono text-xs">{payment.referenceNumber}</b></p>}
+          {(subscription?.packageName || payment.planName) && <p className="flex justify-between gap-4"><span className="text-muted-foreground">Πλάνο</span><b className="text-right">{subscription?.packageName || payment.planName}</b></p>}
+          {snapshot?.settings?.showPeriod && subscription?.periodStart && <p className="flex justify-between gap-4"><span className="text-muted-foreground">Περίοδος</span><b className="text-right">{formatDate(subscription.periodStart)} — {formatDate(subscription.periodEnd)}</b></p>}
+          <p className="flex justify-between gap-4"><span className="text-muted-foreground">Ποσό</span><b className="text-[22px] font-extrabold italic">{money(displayAmount, displayCurrency)}</b></p>
+          {snapshot?.settings?.showPoints && Number(snapshot.pointsAwarded || 0) > 0 && <p className="flex justify-between gap-4"><span className="text-muted-foreground">Πόντοι</span><b>+{snapshot.pointsAwarded}</b></p>}
+          {receiptPayment?.referenceNumber && <p className="flex justify-between gap-4"><span className="text-muted-foreground">Κωδικός αναφοράς</span><b className="font-mono text-xs">{receiptPayment.referenceNumber}</b></p>}
         </div>
         {payment.proofUrl && <a className="inline-flex h-10 items-center gap-2 rounded-full border border-foreground px-4 text-xs font-extrabold" href={payment.proofUrl} target="_blank" rel="noreferrer"><Download className="size-4" />Προβολή αποδεικτικού</a>}
-        <p className="text-xs leading-5 text-muted-foreground">Η απόδειξη περιλαμβάνει τα στοιχεία της πληρωμής που έχουν καταχωριστεί στην εφαρμογή.</p>
+        <Button type="button" variant="outline" onClick={() => void api.download(`/receipts/${receipt.id}/pdf`, `receipt-${receipt.number}.pdf`)} className="h-10 rounded-full border-foreground px-4 text-xs font-extrabold"><Download className="mr-1.5 size-4" />Λήψη PDF</Button>
+        <p className="text-xs leading-5 text-muted-foreground">{snapshot?.settings?.smallNote || "Η απόδειξη περιλαμβάνει τα στοιχεία της πληρωμής που έχουν καταχωριστεί στην εφαρμογή."}</p>
+        {snapshot?.settings?.footerText && <p className="border-t border-border pt-4 text-xs leading-5 text-muted-foreground">{snapshot.settings.footerText}</p>}
       </div>
     </div>
   );

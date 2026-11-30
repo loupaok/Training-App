@@ -54,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [storageReady, setStorageReady] = useState(false);
+  const [rememberNativeSession, setRememberNativeSession] = useState(false);
   const [loading, setLoading] = useState(false);
   const [refreshingProfile, setRefreshingProfile] = useState(true);
 
@@ -63,6 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void Promise.all([native ? getNativePreference(nativeStorageKeys.accessToken) : Promise.resolve(null), getNativePreference(nativeStorageKeys.user)]).then(([storedToken, storedUser]) => {
       if (cancelled) return;
       setToken(storedToken);
+      setRememberNativeSession(Boolean(storedToken));
       try { setUser(storedUser ? JSON.parse(storedUser) as AuthUser : null); } catch { setUser(null); }
       setStorageReady(true);
     });
@@ -71,14 +73,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!storageReady) return;
-    if (!isNativePlatform()) {
+    if (!isNativePlatform() || !rememberNativeSession) {
       void removeNativePreference(nativeStorageKeys.accessToken);
       void removeNativePreference(nativeStorageKeys.refreshToken);
       return;
     }
     if (token) void setNativePreference(nativeStorageKeys.accessToken, token);
     else void removeNativePreference(nativeStorageKeys.accessToken);
-  }, [storageReady, token]);
+  }, [storageReady, token, rememberNativeSession]);
 
   useEffect(() => {
     let ignore = false;
@@ -143,7 +145,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loadMe()
       .then((data) => {
         if (ignore) return;
-        void setNativePreference(nativeStorageKeys.user, JSON.stringify(data.user));
+        if (!native || rememberNativeSession) void setNativePreference(nativeStorageKeys.user, JSON.stringify(data.user));
         setUser(data.user);
       })
       .catch(() => {
@@ -158,7 +160,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       ignore = true;
     };
-  }, [pathname, storageReady, token]);
+  }, [pathname, storageReady, token, rememberNativeSession]);
 
   const login = async (email: string, password: string, remember = true): Promise<AuthResult> => {
     setLoading(true);
@@ -173,11 +175,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const data = await response.json();
       if (response.ok) {
         const native = isNativePlatform();
+        setRememberNativeSession(native && remember);
         if (native) {
-          await setNativePreference(nativeStorageKeys.accessToken, data.accessToken);
-          if (data.refreshToken) await setNativePreference(nativeStorageKeys.refreshToken, data.refreshToken);
+          if (remember) {
+            await setNativePreference(nativeStorageKeys.accessToken, data.accessToken);
+            if (data.refreshToken) await setNativePreference(nativeStorageKeys.refreshToken, data.refreshToken);
+            await setNativePreference(nativeStorageKeys.user, JSON.stringify(data.user));
+          } else {
+            await Promise.all([
+              removeNativePreference(nativeStorageKeys.accessToken),
+              removeNativePreference(nativeStorageKeys.refreshToken),
+              removeNativePreference(nativeStorageKeys.user),
+            ]);
+          }
         }
-        await setNativePreference(nativeStorageKeys.user, JSON.stringify(data.user));
+        if (!native) await setNativePreference(nativeStorageKeys.user, JSON.stringify(data.user));
         setToken(native ? data.accessToken : null);
         setUser(data.user);
         void registerPushToken();
@@ -205,6 +217,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (response.ok) {
         const native = isNativePlatform();
         const accessToken = data.accessToken || data.token;
+        setRememberNativeSession(native);
         if (native && accessToken) await setNativePreference(nativeStorageKeys.accessToken, accessToken);
         if (native && data.refreshToken) await setNativePreference(nativeStorageKeys.refreshToken, data.refreshToken);
         if (data.user) await setNativePreference(nativeStorageKeys.user, JSON.stringify(data.user));

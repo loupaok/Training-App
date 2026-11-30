@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, ChevronDown, ClipboardList, CreditCard, FileText, Info, Mail, RefreshCw, UserCheck } from "lucide-react";
+import { Bell, Check, ChevronDown, ClipboardList, CreditCard, FileText, Info, Mail, RefreshCw, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { CoachShell } from "@/components/shell/coach-shell";
@@ -25,7 +25,14 @@ type CronKey = "update_reminder" | "subscription_expiry" | "subscription_status"
 type CronSetting = { jobKey: CronKey; jobName: string; description: string; hour: number; minute: number; isActive: boolean; lastRun: string | null };
 type TemplateKey = "update_reminder" | "registration" | "subscription_expiry" | "update_notification";
 type EmailTemplate = { key: TemplateKey; name: string; subject: string; body: string; variables: string[] };
-type SmtpSettings = { host: string; port: number; secure: boolean; username: string; password: string; fromEmail: string; fromName: string; hasPassword: boolean; updatedAt: string | null };
+type SmtpSettings = { host: string; port: number; secure: boolean; username: string; password: string; fromEmail: string; fromName: string; hasPassword: boolean; deliveryProvider: "smtp" | "brevo_api"; brevoApiKey: string; hasBrevoApiKey: boolean; updatedAt: string | null };
+
+const smtpProviders = [
+  { key: "brevo_api", label: "Brevo API", host: "smtp-relay.brevo.com", port: 587, secure: false, note: "Προτεινόμενο: API, logs και transactional email." },
+  { key: "brevo_smtp", label: "Brevo SMTP", host: "smtp-relay.brevo.com", port: 587, secure: false, note: "SMTP relay με Brevo SMTP login και key." },
+  { key: "smtp2go", label: "SMTP2GO", host: "mail.smtp2go.com", port: 587, secure: false, note: "Εξειδικευμένο transactional SMTP με αναλυτικά logs." },
+  { key: "custom", label: "Άλλος SMTP", host: "", port: 587, secure: false, note: "Χρησιμοποίησε τα στοιχεία του δικού σου παρόχου." },
+] as const;
 
 const cronPresentation = {
   update_reminder: { Icon: Bell, iconClass: "bg-blue-500/10 text-blue-600" },
@@ -81,7 +88,7 @@ function CronCard({ job, saving, onChange, onSave }: { job: CronSetting; saving:
 }
 
 function SmtpSettingsCard() {
-  const [settings, setSettings] = useState<SmtpSettings>({ host: "smtp.office365.com", port: 587, secure: false, username: "", password: "", fromEmail: "", fromName: "", hasPassword: false, updatedAt: null });
+  const [settings, setSettings] = useState<SmtpSettings>({ host: "smtp-relay.brevo.com", port: 587, secure: false, username: "", password: "", fromEmail: "", fromName: "", hasPassword: false, deliveryProvider: "smtp", brevoApiKey: "", hasBrevoApiKey: false, updatedAt: null });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -93,6 +100,12 @@ function SmtpSettingsCard() {
   }, []);
 
   const update = <K extends keyof SmtpSettings>(key: K, value: SmtpSettings[K]) => setSettings((current) => ({ ...current, [key]: value }));
+  const activeProvider = settings.deliveryProvider === "brevo_api" ? "brevo_api" : smtpProviders.find((provider) => provider.key !== "brevo_api" && provider.host === settings.host)?.key ?? "custom";
+  const chooseProvider = (providerKey: typeof smtpProviders[number]["key"]) => {
+    const provider = smtpProviders.find((item) => item.key === providerKey);
+    if (!provider) return;
+    setSettings((current) => ({ ...current, host: provider.host, port: provider.port, secure: provider.secure, deliveryProvider: provider.key === "brevo_api" ? "brevo_api" : "smtp" }));
+  };
   const save = async () => {
     setSaving(true);
     try {
@@ -102,10 +115,12 @@ function SmtpSettingsCard() {
         secure: settings.secure,
         username: settings.username,
         password: settings.password,
+        deliveryProvider: settings.deliveryProvider,
+        brevoApiKey: settings.brevoApiKey,
         fromEmail: settings.fromEmail,
         fromName: settings.fromName,
       });
-      setSettings((current) => ({ ...current, ...saved, password: "" }));
+      setSettings((current) => ({ ...current, ...saved, password: "", brevoApiKey: "" }));
       toast.success("Οι ρυθμίσεις SMTP αποθηκεύτηκαν.");
     } catch (error) {
       toast.error(getErrorMessage(error));
@@ -118,15 +133,35 @@ function SmtpSettingsCard() {
     <CardHeader className="border-b bg-muted/30"><CardTitle className="flex items-center gap-2 text-lg"><Mail className="size-5 text-primary" />Ρύθμιση SMTP</CardTitle><CardDescription>Η αποστολή email χρησιμοποιεί αυτές τις ρυθμίσεις αμέσως μετά την αποθήκευση.</CardDescription></CardHeader>
     <CardContent className="p-5 sm:p-6">
       {loading ? <Skeleton className="h-52 w-full" /> : <div className="space-y-5">
+        <div className="space-y-2">
+          <Label>Πάροχος αποστολής</Label>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            {smtpProviders.map((provider) => {
+              const selected = activeProvider === provider.key;
+              return <button key={provider.key} type="button" onClick={() => chooseProvider(provider.key)} className={`rounded-xl border p-3 text-left transition-colors ${selected ? "border-accent bg-[var(--sp-lime-soft)]" : "border-border hover:bg-muted/60"}`}>
+                <span className="flex items-center justify-between gap-2 text-sm font-extrabold">{provider.label}{selected && <Check className="size-4 text-foreground" />}</span>
+                <span className="mt-1 block text-xs leading-5 text-muted-foreground">{provider.note}</span>
+              </button>;
+            })}
+          </div>
+          {activeProvider === "brevo_api" && <p className="text-xs text-muted-foreground">Η εφαρμογή θα στέλνει μέσω Brevo API. Χρησιμοποίησε API key από Brevo, όχι SMTP key ή password account.</p>}
+          {activeProvider === "brevo_smtp" && <p className="text-xs text-muted-foreground">Χρησιμοποίησε το SMTP login και το SMTP key από Brevo, όχι το password του account ή API key. Θύρα 587 · STARTTLS.</p>}
+        </div>
+        {activeProvider === "brevo_api" ? <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-4">
+          <Label htmlFor="brevo-api-key">Brevo API key</Label>
+          <Input id="brevo-api-key" type="password" autoComplete="new-password" value={settings.brevoApiKey} onChange={(event) => update("brevoApiKey", event.target.value)} placeholder={settings.hasBrevoApiKey ? "Αποθηκευμένο API key" : "xkeysib-..."} />
+          <p className="text-xs text-muted-foreground">Το API key αποθηκεύεται κρυπτογραφημένο και δεν εμφανίζεται ξανά. Το sender email πρέπει να είναι επαληθευμένο στο Brevo.</p>
+        </div> : <>
         <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_8rem]">
-          <div className="space-y-2"><Label htmlFor="smtp-host">SMTP Host</Label><Input id="smtp-host" value={settings.host} onChange={(event) => update("host", event.target.value)} placeholder="smtp.office365.com" /></div>
+          <div className="space-y-2"><Label htmlFor="smtp-host">SMTP Host</Label><Input id="smtp-host" value={settings.host} onChange={(event) => update("host", event.target.value)} placeholder="smtp-relay.brevo.com" /></div>
           <div className="space-y-2"><Label htmlFor="smtp-port">Port</Label><Input id="smtp-port" type="number" min="1" max="65535" value={settings.port} onChange={(event) => update("port", Number(event.target.value))} /></div>
         </div>
         <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-4 py-3"><div><p className="text-sm font-medium">SSL / TLS</p><p className="text-xs text-muted-foreground">Ενεργοποίησέ το για SMTPS, συνήθως στη θύρα 465.</p></div><Switch checked={settings.secure} onCheckedChange={(value) => update("secure", value)} aria-label="SSL ή TLS" /></div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-2"><Label htmlFor="smtp-user">Username</Label><Input id="smtp-user" autoComplete="username" value={settings.username} onChange={(event) => update("username", event.target.value)} placeholder="email@example.com" /></div>
-          <div className="space-y-2"><Label htmlFor="smtp-password">Password</Label><Input id="smtp-password" type="password" autoComplete="new-password" value={settings.password} onChange={(event) => update("password", event.target.value)} placeholder={settings.hasPassword ? "Αποθηκευμένος κωδικός" : "SMTP password"} /></div>
+          <div className="space-y-2"><Label htmlFor="smtp-user">Username</Label><Input id="smtp-user" autoComplete="username" value={settings.username} onChange={(event) => update("username", event.target.value)} placeholder={activeProvider === "brevo_smtp" ? "Brevo SMTP login" : "SMTP username"} /></div>
+          <div className="space-y-2"><Label htmlFor="smtp-password">{activeProvider === "brevo_smtp" ? "Brevo SMTP key" : "Password"}</Label><Input id="smtp-password" type="password" autoComplete="new-password" value={settings.password} onChange={(event) => update("password", event.target.value)} placeholder={settings.hasPassword ? "Αποθηκευμένος κωδικός" : activeProvider === "brevo_smtp" ? "SMTP key" : "SMTP password"} /></div>
         </div>
+        </>}
         <Separator />
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2"><Label htmlFor="smtp-from-email">From email</Label><Input id="smtp-from-email" type="email" value={settings.fromEmail} onChange={(event) => update("fromEmail", event.target.value)} placeholder="email@example.com" /></div>
