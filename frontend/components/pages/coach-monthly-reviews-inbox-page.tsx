@@ -142,6 +142,37 @@ function StatCards({ counts, filter, onSelect }: { counts: Counts; filter: Filte
   </div>;
 }
 
+function satisfactionAverage(satisfaction: Satisfaction) {
+  const values = [satisfaction.training, satisfaction.nutrition, satisfaction.consistency, satisfaction.communication].filter((value): value is number => value != null);
+  return values.length ? (values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(1) : "—";
+}
+
+function CycleComparison({ clientId, currentReviewId }: { clientId: number; currentReviewId: number }) {
+  const [rows, setRows] = useState<Review[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setRows(null);
+    api.get<{ items: Review[] }>(`/updates/monthly-reviews?filter=all&clientId=${clientId}`)
+      .then((response) => { if (!cancelled) setRows(response.items); })
+      .catch(() => { if (!cancelled) setRows([]); });
+    return () => { cancelled = true; };
+  }, [clientId]);
+
+  if (!rows) return <div className="rounded-[14px] border p-3 text-[12px] text-muted-foreground">Φόρτωση κύκλων…</div>;
+  const sorted = [...rows].sort((a, b) => a.cycleNo - b.cycleNo);
+  if (sorted.length < 2) return <div className="rounded-[14px] border p-3 text-[12px] text-muted-foreground">Δεν υπάρχουν άλλοι κύκλοι για σύγκριση ακόμα.</div>;
+
+  return <div className="overflow-hidden rounded-[14px] border">
+    <div className="grid grid-cols-4 gap-2 bg-muted px-3 py-2 text-[10px] font-extrabold tracking-[.6px] text-muted-foreground"><span>ΚΥΚΛΟΣ</span><span>ΒΑΡΟΣ Δ</span><span>ΣΚΟΡ</span><span>ΙΚΑΝ. Μ.Ο.</span></div>
+    {sorted.map((row) => <div key={row.id} className={`grid grid-cols-4 gap-2 border-t px-3 py-2 text-[12px] ${row.id === currentReviewId ? "bg-accent/15 font-extrabold" : ""}`}>
+      <span>{row.cycleNo}ος μήνας</span>
+      <span>{row.summary.weights.delta == null ? "—" : `${row.summary.weights.delta > 0 ? "+" : ""}${row.summary.weights.delta} kg`}</span>
+      <span>{row.summary.updates.averageScore ?? "—"}</span>
+      <span>{satisfactionAverage(row.satisfaction)}</span>
+    </div>)}
+  </div>;
+}
+
 function findAnswer(detail: Detail | null, id: string): Answer | undefined {
   for (const step of detail?.review.answers || []) { const found = step.answers.find((answer) => answer.id === id); if (found) return found; }
   return undefined;
@@ -164,8 +195,10 @@ export function ReviewSheet({ detail, loading, queueMode, index, total, onClose,
   onReview: () => Promise<void>; onReply: (message: string) => Promise<void>; onRemind: () => Promise<void>;
 }) {
   const [reply, setReply] = useState(""); const [saving, setSaving] = useState<"review" | "reply" | "remind" | null>(null);
+  const [showComparison, setShowComparison] = useState(false);
   const replyRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => setReply(detail ? detail.review.coachReply || buildReplyDraft(detail) : ""), [detail?.review.id, detail?.review.coachReply]);
+  useEffect(() => setShowComparison(false), [detail?.review.id]);
 
   useEffect(() => {
     if (!detail) return;
@@ -210,11 +243,15 @@ export function ReviewSheet({ detail, loading, queueMode, index, total, onClose,
             <p className="truncate text-[19px] font-extrabold tracking-[-.3px]">{review.clientName || review.clientEmail}</p>
             <p className="mt-0.5 truncate text-[12px] text-muted-foreground">Μηνιαία ανασκόπηση · {review.cycleNo}ος μήνας · υποβλήθηκε {dateTimeLabel(review.submittedAt)}</p>
           </div>
-          <Link href={`/clients/${review.clientId}`} className="shrink-0 text-[12px] font-extrabold hover:underline">Καρτέλα πελάτη ↗</Link>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <Link href={`/clients/${review.clientId}`} className="text-[12px] font-extrabold hover:underline">Καρτέλα πελάτη ↗</Link>
+            <button type="button" onClick={() => setShowComparison((value) => !value)} className="text-[12px] font-bold text-muted-foreground hover:text-foreground hover:underline">Σύγκριση μηνών</button>
+          </div>
         </div>}
       </div>
 
       {loading || !detail ? <div className="space-y-4 p-6"><Skeleton className="h-20 w-full" /><Skeleton className="h-32 w-full" /><Skeleton className="h-48 w-full" /></div> : <div className="space-y-5 px-6 py-5">
+        {showComparison && review && <CycleComparison clientId={review.clientId} currentReviewId={review.id} />}
         {review && review.flags.length > 0 && <div className="flex flex-col gap-2">{review.flags.map((flag, index) => {
           const comment = findAnswer(detail, flag.commentField);
           const commentText = comment && typeof comment.value === "string" && comment.value.trim() ? comment.value.trim() : null;

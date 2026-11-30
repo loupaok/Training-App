@@ -2004,9 +2004,12 @@ function monthlyReviewAnswers(form, answers) {
   return (form?.steps || []).map((step) => ({
     id: step.id,
     title: step.title,
+    // A visible-but-unanswered optional question still shows ("— δεν απάντησε"
+    // per §3 of the spec) — only questions hidden by their showIf condition
+    // (e.g. life_changed_details when life_changed is false) are dropped.
     answers: (step.questions || [])
-      .filter((question) => question.showToCoach && isVisible(question, answers) && answers[question.id] !== undefined)
-      .map((question) => ({ id: question.id, label: question.label, type: question.type, value: answers[question.id] })),
+      .filter((question) => question.showToCoach && isVisible(question, answers))
+      .map((question) => ({ id: question.id, label: question.label, type: question.type, value: answers[question.id] ?? null })),
   })).filter((step) => step.answers.length > 0);
 }
 
@@ -2071,6 +2074,7 @@ router.get('/monthly-reviews', authorizeRole(['coach', 'admin', 'moderator']), a
     }
     const q = String(req.query.q || '').trim().toLocaleLowerCase('el-GR');
     if (q) rows = rows.filter((row) => `${row.clientName || ''} ${row.clientEmail || ''}`.toLocaleLowerCase('el-GR').includes(q));
+    if (req.query.clientId) rows = rows.filter((row) => Number(row.clientId) === Number(req.query.clientId));
 
     // Red-flagged rows first, then amber, then the rest oldest-submission-first —
     // the queue order a coach should work through (§2 of the spec).
