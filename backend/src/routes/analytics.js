@@ -1,5 +1,6 @@
 import express from 'express';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -140,12 +141,12 @@ router.get('/', async (req, res) => {
 
     const [[activeSubsRow]] = await connection.query(
       `SELECT COUNT(*) AS count FROM subscriptions
-       WHERE status IN ('active', 'expiring_soon') AND start_date <= CURDATE() AND end_date >= CURDATE()`
+       WHERE status IN ('active', 'expiring_soon') AND start_date <= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'} AND end_date >= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}`
     );
 
     const [[endingSoonRow]] = await connection.query(
       `SELECT COUNT(*) AS count FROM subscriptions
-       WHERE status IN ('active', 'expiring_soon') AND end_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)`
+       WHERE status IN ('active', 'expiring_soon') AND end_date BETWEEN ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'} AND ${isPostgres ? "CURRENT_DATE + INTERVAL '7 days'" : 'DATE_ADD(CURDATE(), INTERVAL 7 DAY)'}`
     );
 
     const [[clientCountsRow]] = await connection.query(

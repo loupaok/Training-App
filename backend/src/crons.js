@@ -60,9 +60,13 @@ async function createMonthlyReview(connection, client, { cycleNo, periodStart, p
   );
   if (!form) throw new Error('Δεν υπάρχει δημοσιευμένη φόρμα μηνιαίας ανασκόπησης.');
   const [created] = await connection.query(
-    `INSERT IGNORE INTO monthly_reviews
-      (client_id, cycle_no, period_start, period_end, form_version_id, answers, status, due_at)
-     VALUES (?, ?, ?, ?, ?, '{}', 'open', ?)`,
+    isPostgres
+      ? `INSERT INTO monthly_reviews
+          (client_id, cycle_no, period_start, period_end, form_version_id, answers, status, due_at)
+         VALUES (?, ?, ?, ?, ?, '{}', 'open', ?) ON CONFLICT (client_id, cycle_no) DO NOTHING RETURNING id`
+      : `INSERT IGNORE INTO monthly_reviews
+          (client_id, cycle_no, period_start, period_end, form_version_id, answers, status, due_at)
+         VALUES (?, ?, ?, ?, ?, '{}', 'open', ?)`,
     [client.id, cycleNo, periodStart, periodEnd, form.id, dueAt],
   );
   if (!created.affectedRows) return null;
@@ -81,6 +85,7 @@ export async function runMonthlyReviewLifecycle() {
     await ensureMonthlyReviewSchema(connection);
     await ensureClientActivityLogSchema(connection);
 
+    const currentDate = isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
     const [clients] = await connection.query(`
       SELECT subscription.client_id AS id, user.email, user.full_name,
              subscription.start_date, subscription.end_date
@@ -89,7 +94,7 @@ export async function runMonthlyReviewLifecycle() {
         SELECT client_id, MAX(end_date) AS end_date
         FROM subscriptions
         WHERE status IN ('active', 'expiring_soon')
-          AND start_date <= CURDATE() AND end_date >= CURDATE()
+          AND start_date <= ${currentDate} AND end_date >= ${currentDate}
         GROUP BY client_id
       ) active ON active.client_id = subscription.client_id AND active.end_date = subscription.end_date
       INNER JOIN users user ON user.id = subscription.client_id
@@ -98,22 +103,30 @@ export async function runMonthlyReviewLifecycle() {
 
     let opened = 0;
     for (const client of clients) {
-      const [completedCycles] = await connection.query(`
-        SELECT FLOOR(DATEDIFF(weekly.week_start, ?) / 28) + 1 AS cycle_no,
-               DATE_ADD(?, INTERVAL (FLOOR(DATEDIFF(weekly.week_start, ?) / 28) * 28) DAY) AS period_start,
-               LEAST(DATE_ADD(?, INTERVAL (FLOOR(DATEDIFF(weekly.week_start, ?) / 28) * 28 + 27) DAY), ?) AS period_end,
-               MAX(weekly.submitted_at) AS fourth_update_at,
-               COUNT(*) AS updates_count
-        FROM weekly_updates weekly
-        WHERE weekly.client_id = ? AND weekly.status = 'submitted'
-          AND weekly.week_start >= ? AND weekly.week_start <= ?
-        GROUP BY cycle_no, period_start, period_end
-        HAVING updates_count >= 4 AND DATE_ADD(fourth_update_at, INTERVAL 1 DAY) <= NOW()
-      `, [client.start_date, client.start_date, client.start_date, client.start_date, client.start_date, client.end_date, client.id, client.start_date, client.end_date]);
+      const [completedCycles] = await connection.query(isPostgres
+        ? `SELECT FLOOR((weekly.week_start - ?::date) / 28) + 1 AS cycle_no,
+                  (?::date + (FLOOR((weekly.week_start - ?::date) / 28) * 28) * INTERVAL '1 day')::date AS period_start,
+                  LEAST((?::date + (FLOOR((weekly.week_start - ?::date) / 28) * 28 + 27) * INTERVAL '1 day')::date, ?::date) AS period_end,
+                  MAX(weekly.submitted_at) AS fourth_update_at, COUNT(*) AS updates_count
+           FROM weekly_updates weekly
+           WHERE weekly.client_id = ? AND weekly.status = 'submitted' AND weekly.week_start >= ?::date AND weekly.week_start <= ?::date
+           GROUP BY cycle_no, period_start, period_end
+           HAVING COUNT(*) >= 4 AND MAX(weekly.submitted_at) + INTERVAL '1 day' <= NOW()`
+        : `SELECT FLOOR(DATEDIFF(weekly.week_start, ?) / 28) + 1 AS cycle_no,
+                  DATE_ADD(?, INTERVAL (FLOOR(DATEDIFF(weekly.week_start, ?) / 28) * 28) DAY) AS period_start,
+                  LEAST(DATE_ADD(?, INTERVAL (FLOOR(DATEDIFF(weekly.week_start, ?) / 28) * 28 + 27) DAY), ?) AS period_end,
+                  MAX(weekly.submitted_at) AS fourth_update_at, COUNT(*) AS updates_count
+           FROM weekly_updates weekly
+           WHERE weekly.client_id = ? AND weekly.status = 'submitted' AND weekly.week_start >= ? AND weekly.week_start <= ?
+           GROUP BY cycle_no, period_start, period_end
+           HAVING updates_count >= 4 AND DATE_ADD(fourth_update_at, INTERVAL 1 DAY) <= NOW()`,
+        [client.start_date, client.start_date, client.start_date, client.start_date, client.start_date, client.end_date, client.id, client.start_date, client.end_date]);
 
       for (const cycle of completedCycles) {
         const [[due]] = await connection.query(
-          "SELECT TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 5 DAY), '23:59:00') AS due_at",
+          isPostgres
+            ? "SELECT (CURRENT_DATE + INTERVAL '5 days' + INTERVAL '23 hours 59 minutes') AS due_at"
+            : "SELECT TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 5 DAY), '23:59:00') AS due_at",
         );
         const review = await createMonthlyReview(connection, client, {
           cycleNo: Number(cycle.cycle_no),
@@ -128,14 +141,20 @@ export async function runMonthlyReviewLifecycle() {
       }
 
       const [[finalWindow]] = await connection.query(
-        `SELECT CURDATE() >= DATE_SUB(?, INTERVAL 7 DAY) AS should_open,
-                GREATEST(1, FLOOR(DATEDIFF(?, ?) / 28) + 1) AS cycle_no,
-                GREATEST(?, DATE_SUB(?, INTERVAL 27 DAY)) AS period_start`,
+        isPostgres
+          ? `SELECT CURRENT_DATE >= (?::date - INTERVAL '7 days') AS should_open,
+                    GREATEST(1, FLOOR((?::date - ?::date) / 28) + 1) AS cycle_no,
+                    GREATEST(?::date, (?::date - INTERVAL '27 days')::date) AS period_start`
+          : `SELECT CURDATE() >= DATE_SUB(?, INTERVAL 7 DAY) AS should_open,
+                    GREATEST(1, FLOOR(DATEDIFF(?, ?) / 28) + 1) AS cycle_no,
+                    GREATEST(?, DATE_SUB(?, INTERVAL 27 DAY)) AS period_start`,
         [client.end_date, client.end_date, client.start_date, client.start_date, client.end_date],
       );
       if (Number(finalWindow?.should_open)) {
         const [[due]] = await connection.query(
-          "SELECT LEAST(TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 5 DAY), '23:59:00'), TIMESTAMP(?, '23:59:00')) AS due_at",
+          isPostgres
+            ? "SELECT LEAST(CURRENT_DATE + INTERVAL '5 days' + INTERVAL '23 hours 59 minutes', ?::date + INTERVAL '23 hours 59 minutes') AS due_at"
+            : "SELECT LEAST(TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 5 DAY), '23:59:00'), TIMESTAMP(?, '23:59:00')) AS due_at",
           [client.end_date],
         );
         const review = await createMonthlyReview(connection, client, {
@@ -160,7 +179,7 @@ export async function runMonthlyReviewLifecycle() {
       FROM monthly_reviews review
       INNER JOIN users user ON user.id = review.client_id
       WHERE review.status IN ('open', 'draft')
-        AND DATE(review.due_at) = DATE_ADD(CURDATE(), INTERVAL 2 DAY)
+        AND DATE(review.due_at) = ${isPostgres ? "(CURRENT_DATE + INTERVAL '2 days')::date" : 'DATE_ADD(CURDATE(), INTERVAL 2 DAY)'}
         AND NOT EXISTS (
           SELECT 1 FROM monthly_review_deliveries delivery
           WHERE delivery.review_id = review.id AND delivery.delivery_type = 'reminder'
@@ -175,7 +194,9 @@ export async function runMonthlyReviewLifecycle() {
         linkUrl: '/client/monthly-review',
       });
       await sendMonthlyReviewEmail(reminder, { reminder: true, dueAt: reminder.due_at });
-      await connection.query("INSERT IGNORE INTO monthly_review_deliveries (review_id, delivery_type) VALUES (?, 'reminder')", [reminder.id]);
+      await connection.query(isPostgres
+        ? "INSERT INTO monthly_review_deliveries (review_id, delivery_type) VALUES (?, 'reminder') ON CONFLICT (review_id, delivery_type) DO NOTHING"
+        : "INSERT IGNORE INTO monthly_review_deliveries (review_id, delivery_type) VALUES (?, 'reminder')", [reminder.id]);
     }
     console.log(`[CRON] Monthly reviews — opened: ${opened}, reminders: ${reminders.length}, expired: ${expired.affectedRows}`);
   } catch (error) {
@@ -196,10 +217,11 @@ async function runSubscriptionStatus() {
     connection = await pool.getConnection();
 
     // Mark expired
+    const currentDate = isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
     const [expired] = await connection.query(
       `UPDATE subscriptions
        SET status = 'expired'
-       WHERE end_date < CURDATE()
+       WHERE end_date < ${currentDate}
          AND status IN ('active', 'expiring_soon')`
     );
 
@@ -207,7 +229,7 @@ async function runSubscriptionStatus() {
     const [expiring] = await connection.query(
       `UPDATE subscriptions
        SET status = 'expiring_soon'
-       WHERE end_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)
+       WHERE end_date BETWEEN ${currentDate} AND ${isPostgres ? "(CURRENT_DATE + INTERVAL '7 days')::date" : 'DATE_ADD(CURDATE(), INTERVAL 7 DAY)'}
          AND status = 'active'`
     );
 
@@ -226,8 +248,8 @@ async function runSubscriptionStatus() {
            SELECT 1 FROM subscriptions active_subscription
            WHERE active_subscription.client_id = u.id
              AND active_subscription.status IN ('active', 'expiring_soon')
-             AND active_subscription.start_date <= CURDATE()
-             AND active_subscription.end_date >= CURDATE()
+             AND active_subscription.start_date <= ${currentDate}
+             AND active_subscription.end_date >= ${currentDate}
          )`
     );
 
@@ -322,7 +344,7 @@ scheduleWhenReady('0 9 * * *', async () => {
        FROM subscriptions s
        JOIN users uc  ON uc.id  = s.client_id
        JOIN users uco ON uco.id = s.coach_id
-       WHERE s.end_date = DATE_ADD(CURDATE(), INTERVAL 3 DAY)
+       WHERE s.end_date = ${isPostgres ? "(CURRENT_DATE + INTERVAL '3 days')::date" : 'DATE_ADD(CURDATE(), INTERVAL 3 DAY)'}
          AND s.status IN ('active', 'expiring_soon')`
     );
 
@@ -439,7 +461,7 @@ async function runSubscriptionExpiry() {
               s.plan_name, s.end_date
        FROM subscriptions s
        JOIN users uc ON uc.id = s.client_id
-       WHERE s.end_date = DATE_ADD(CURDATE(), INTERVAL 7 DAY)
+       WHERE s.end_date = ${isPostgres ? "(CURRENT_DATE + INTERVAL '7 days')::date" : 'DATE_ADD(CURDATE(), INTERVAL 7 DAY)'}
          AND s.status IN ('active', 'expiring_soon')`
     );
 
@@ -480,7 +502,7 @@ export async function runBirthdayNotifications() {
 
   try {
     connection = await pool.getConnection();
-    await connection.query(`
+    if (!isPostgres) await connection.query(`
       CREATE TABLE IF NOT EXISTS birthday_notification_deliveries (
         id INT AUTO_INCREMENT PRIMARY KEY,
         client_id INT NOT NULL,
@@ -512,8 +534,8 @@ export async function runBirthdayNotifications() {
          AND u.is_active = 1
          AND c.deleted_at IS NULL
          AND c.date_of_birth IS NOT NULL
-         AND MONTH(c.date_of_birth) = ?
-         AND DAY(c.date_of_birth) = ?`,
+         AND ${isPostgres ? 'EXTRACT(MONTH FROM c.date_of_birth)' : 'MONTH(c.date_of_birth)'} = ?
+         AND ${isPostgres ? 'EXTRACT(DAY FROM c.date_of_birth)' : 'DAY(c.date_of_birth)'} = ?`,
       [month, day]
     );
 
@@ -537,9 +559,12 @@ export async function runBirthdayNotifications() {
 
       for (const recipient of recipients) {
         const [result] = await connection.query(
-          `INSERT IGNORE INTO birthday_notification_deliveries
-           (client_id, recipient_user_id, birthday_year)
-           VALUES (?, ?, ?)`,
+          isPostgres
+            ? `INSERT INTO birthday_notification_deliveries (client_id, recipient_user_id, birthday_year)
+               VALUES (?, ?, ?) ON CONFLICT (client_id, recipient_user_id, birthday_year) DO NOTHING`
+            : `INSERT IGNORE INTO birthday_notification_deliveries
+               (client_id, recipient_user_id, birthday_year)
+               VALUES (?, ?, ?)`,
           [client.id, recipient.recipient_id, year]
         );
         if (!result.affectedRows) continue;
@@ -576,7 +601,7 @@ async function runDiscordRoleSync() {
         (u.is_active = 1 AND EXISTS(
           SELECT 1 FROM subscriptions s
           WHERE s.client_id = u.id AND s.status IN ('active', 'expiring_soon')
-            AND s.start_date <= CURDATE() AND s.end_date >= CURDATE()
+            AND s.start_date <= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'} AND s.end_date >= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}
         )) AS is_active
       FROM users u
       WHERE u.discord_id IS NOT NULL

@@ -4,6 +4,7 @@ import multer from 'multer';
 import path from 'path';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authorizeRole } from '../middleware/auth.js';
 import { removeUploadedFile, validateImageUpload } from '../utils/upload-security.js';
 
@@ -37,6 +38,7 @@ function uploadSingleMedia(req, res, next) {
 }
 
 async function ensureMediaTable(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS media_folders (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -81,6 +83,7 @@ async function ensureMediaTable(connection) {
 }
 
 async function ensureMediaCategories(connection) {
+  if (isPostgres) return {};
   await ensureMediaTable(connection);
 
   await connection.query(`
@@ -338,7 +341,9 @@ router.get('/', authorizeRole(['coach', 'admin', 'moderator']), async (req, res)
     const filters = [];
     if (search) {
       const pattern = `%${search.replace(/[!%_]/g, '!$&')}%`;
-      filters.push(`(ma.title LIKE ? ESCAPE '!' OR SUBSTRING_INDEX(SUBSTRING_INDEX(SUBSTRING_INDEX(ma.url, '?', 1), '#', 1), '/', -1) LIKE ? ESCAPE '!')`);
+      filters.push(isPostgres
+        ? `(ma.title LIKE ? ESCAPE '!' OR regexp_replace(split_part(split_part(ma.url, '?', 1), '#', 1), '^.*/', '') LIKE ? ESCAPE '!')`
+        : `(ma.title LIKE ? ESCAPE '!' OR SUBSTRING_INDEX(SUBSTRING_INDEX(SUBSTRING_INDEX(ma.url, '?', 1), '#', 1), '/', -1) LIKE ? ESCAPE '!')`);
       params.push(pattern, pattern);
     }
     if (scope === 'exercise') {

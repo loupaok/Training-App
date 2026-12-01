@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authorizeRole } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -30,6 +31,8 @@ function resolveLocalUploadPath(imageUrl) {
 }
 
 async function ensureFoodsSchema(connection) {
+  // The PostgreSQL schema is created by the migration, not lazily by routes.
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS foods (
       id INT AUTO_INCREMENT PRIMARY KEY,

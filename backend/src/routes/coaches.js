@@ -22,7 +22,7 @@ router.get('/', async (req, res) => {
   try {
     const connection = await pool.getConnection();
     const [coaches] = await connection.query(
-      'SELECT id, full_name, email, profile_photo FROM users WHERE role = "coach"'
+      "SELECT id, full_name, email, profile_photo FROM users WHERE role = 'coach'"
     );
     connection.release();
     res.json(coaches);
@@ -36,7 +36,7 @@ router.get('/:id', async (req, res) => {
   try {
     const connection = await pool.getConnection();
     const [coaches] = await connection.query(
-      'SELECT id, full_name, email, profile_photo, bio, specializations FROM users WHERE id = ? AND role = "coach"',
+      "SELECT id, full_name, email, profile_photo, bio, specializations FROM users WHERE id = ? AND role = 'coach'",
       [req.params.id]
     );
     connection.release();

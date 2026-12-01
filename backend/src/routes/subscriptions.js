@@ -72,7 +72,7 @@ router.post('/', authorizeRole(['coach', 'admin']), [
 
     // Verify client exists
     const [client] = await connection.query(
-      'SELECT id FROM users WHERE id = ? AND role = "client"', [clientId]
+      "SELECT id FROM users WHERE id = ? AND role = 'client'", [clientId]
     );
     if (client.length === 0) {
       connection.release();

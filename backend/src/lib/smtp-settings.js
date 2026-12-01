@@ -1,5 +1,7 @@
 import crypto from 'crypto';
 
+import { isPostgres } from '../database/pool.js';
+
 const defaults = {
   // Brevo is the default transactional provider. A saved setting (or SMTP_HOST)
   // always takes precedence, so existing Microsoft/SMTP2GO installations stay intact.
@@ -38,6 +40,7 @@ function decrypt(value) {
 }
 
 export async function ensureSmtpSettingsSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS smtp_settings (
       id TINYINT PRIMARY KEY,
@@ -94,12 +97,20 @@ export async function saveSmtpSettings(connection, values, userId) {
   const brevoApiKeyEncrypted = brevoApiKey ? encrypt(brevoApiKey) : current?.brevo_api_key_encrypted || null;
   const deliveryProvider = values.deliveryProvider === 'brevo_api' ? 'brevo_api' : 'smtp';
   await connection.query(
-    `INSERT INTO smtp_settings (id, host, port, secure, username, password_encrypted, delivery_provider, brevo_api_key_encrypted, from_email, from_name, updated_by)
-     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE host = VALUES(host), port = VALUES(port), secure = VALUES(secure),
-       username = VALUES(username), password_encrypted = VALUES(password_encrypted),
-       delivery_provider = VALUES(delivery_provider), brevo_api_key_encrypted = VALUES(brevo_api_key_encrypted),
-       from_email = VALUES(from_email), from_name = VALUES(from_name), updated_by = VALUES(updated_by)`,
+    isPostgres
+      ? `INSERT INTO smtp_settings (id, host, port, secure, username, password_encrypted, delivery_provider, brevo_api_key_encrypted, from_email, from_name, updated_by)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           host = EXCLUDED.host, port = EXCLUDED.port, secure = EXCLUDED.secure,
+           username = EXCLUDED.username, password_encrypted = EXCLUDED.password_encrypted,
+           delivery_provider = EXCLUDED.delivery_provider, brevo_api_key_encrypted = EXCLUDED.brevo_api_key_encrypted,
+           from_email = EXCLUDED.from_email, from_name = EXCLUDED.from_name, updated_by = EXCLUDED.updated_by`
+      : `INSERT INTO smtp_settings (id, host, port, secure, username, password_encrypted, delivery_provider, brevo_api_key_encrypted, from_email, from_name, updated_by)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE host = VALUES(host), port = VALUES(port), secure = VALUES(secure),
+           username = VALUES(username), password_encrypted = VALUES(password_encrypted),
+           delivery_provider = VALUES(delivery_provider), brevo_api_key_encrypted = VALUES(brevo_api_key_encrypted),
+           from_email = VALUES(from_email), from_name = VALUES(from_name), updated_by = VALUES(updated_by)`,
     [values.host.trim(), Number(values.port), values.secure ? 1 : 0, values.username.trim(), passwordEncrypted, deliveryProvider, brevoApiKeyEncrypted, values.fromEmail.trim(), values.fromName.trim(), userId],
   );
   return getSmtpSettingsForAdmin(connection);

@@ -1,6 +1,7 @@
 import express from 'express';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -184,6 +185,7 @@ async function ensureCoachQuestionnaireDefaults(connection, updateDayQuestionId)
 }
 
 export async function ensureQuestionnaireSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS questionnaire_questions (
       id INT AUTO_INCREMENT PRIMARY KEY,

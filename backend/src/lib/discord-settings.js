@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 
 const SETTINGS_ID = 1;
 const CACHE_TTL_MS = 30_000;
@@ -34,6 +35,7 @@ function decrypt(value) {
 }
 
 export async function ensureDiscordSettingsSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS discord_settings (
       id TINYINT PRIMARY KEY,
@@ -130,7 +132,17 @@ export async function saveDiscordSettings(connection, input, updatedBy) {
     activeRoleName: String(input.activeRoleName || '').trim() || 'Ενεργό Μέλος',
   };
   await connection.query(
-    `INSERT INTO discord_settings
+    isPostgres
+      ? `INSERT INTO discord_settings
+         (id, is_enabled, client_id, client_secret_encrypted, bot_token_encrypted, guild_id, redirect_uri, active_role_id, active_role_name, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           is_enabled = EXCLUDED.is_enabled, client_id = EXCLUDED.client_id,
+           client_secret_encrypted = EXCLUDED.client_secret_encrypted, bot_token_encrypted = EXCLUDED.bot_token_encrypted,
+           guild_id = EXCLUDED.guild_id, redirect_uri = EXCLUDED.redirect_uri,
+           active_role_id = EXCLUDED.active_role_id, active_role_name = EXCLUDED.active_role_name,
+           updated_by = EXCLUDED.updated_by`
+      : `INSERT INTO discord_settings
        (id, is_enabled, client_id, client_secret_encrypted, bot_token_encrypted, guild_id, redirect_uri, active_role_id, active_role_name, updated_by)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE

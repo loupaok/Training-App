@@ -2,6 +2,7 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import { logClientActivity } from '../lib/client-activity-log.js';
 
@@ -12,6 +13,7 @@ const TEAM_ROLES = ['admin', 'moderator', 'coach'];
 const PERMISSIONS = ['messages', 'view_payments', 'approve_payments', 'send_announcements'];
 
 async function ensureRoleEnum(connection) {
+  if (isPostgres) return;
   await connection.query(
     "ALTER TABLE users MODIFY role ENUM('admin', 'moderator', 'coach', 'client') NOT NULL DEFAULT 'client'"
   );
@@ -374,7 +376,7 @@ router.get('/coaches', authenticateToken, authorizeRole(['admin']), async (req, 
   try {
     const connection = await pool.getConnection();
     const [coaches] = await connection.query(
-      'SELECT id, email, full_name, specializations, created_at FROM users WHERE role = "coach"'
+      "SELECT id, email, full_name, specializations, created_at FROM users WHERE role = 'coach'"
     );
     connection.release();
     res.json(coaches);
@@ -389,7 +391,7 @@ router.delete('/coaches/:coachId', authenticateToken, authorizeRole(['admin']), 
     const connection = await pool.getConnection();
     
     const [result] = await connection.query(
-      'DELETE FROM users WHERE id = ? AND role = "coach"',
+      "DELETE FROM users WHERE id = ? AND role = 'coach'",
       [req.params.coachId]
     );
 
@@ -410,7 +412,7 @@ router.get('/clients', authenticateToken, authorizeRole(['admin']), async (req, 
   try {
     const connection = await pool.getConnection();
     const [clients] = await connection.query(
-      'SELECT id, email, full_name, created_at FROM users WHERE role = "client"'
+      "SELECT id, email, full_name, created_at FROM users WHERE role = 'client'"
     );
     connection.release();
     res.json(clients);
@@ -426,15 +428,15 @@ router.get('/stats', authenticateToken, authorizeRole(['admin']), async (req, re
     await ensureRoleEnum(connection);
 
     const [coachCount] = await connection.query(
-      'SELECT COUNT(*) as count FROM users WHERE role = "coach"'
+      "SELECT COUNT(*) as count FROM users WHERE role = 'coach'"
     );
 
     const [moderatorCount] = await connection.query(
-      'SELECT COUNT(*) as count FROM users WHERE role = "moderator"'
+      "SELECT COUNT(*) as count FROM users WHERE role = 'moderator'"
     );
 
     const [adminCount] = await connection.query(
-      'SELECT COUNT(*) as count FROM users WHERE role = "admin"'
+      "SELECT COUNT(*) as count FROM users WHERE role = 'admin'"
     );
 
     connection.release();

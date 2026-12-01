@@ -688,22 +688,32 @@ router.put('/package-durations', authenticateToken, authorizeRole(['coach', 'adm
     }
     for (const [index, duration] of durations.entries()) {
       await connection.query(
-      `INSERT INTO package_durations (months, base_price_cents, title, label, is_active, sort_order) VALUES (?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE base_price_cents = VALUES(base_price_cents), title = VALUES(title), label = VALUES(label), is_active = VALUES(is_active), sort_order = VALUES(sort_order)`,
+      isPostgres
+        ? `INSERT INTO package_durations (months, base_price_cents, title, label, is_active, sort_order) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (months) DO UPDATE SET base_price_cents = EXCLUDED.base_price_cents, title = EXCLUDED.title, label = EXCLUDED.label, is_active = EXCLUDED.is_active, sort_order = EXCLUDED.sort_order`
+        : `INSERT INTO package_durations (months, base_price_cents, title, label, is_active, sort_order) VALUES (?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE base_price_cents = VALUES(base_price_cents), title = VALUES(title), label = VALUES(label), is_active = VALUES(is_active), sort_order = VALUES(sort_order)`,
       [Number(duration.months), Number(duration.basePriceCents), String(duration.title || '').trim().slice(0, 120) || null, duration.label || null, duration.isActive === false ? 0 : 1, index + 1],
       );
       const duplicateFromMonths = Number(duration.duplicateFromMonths);
       if (Number.isInteger(duplicateFromMonths) && duplicateFromMonths > 0 && duplicateFromMonths !== Number(duration.months)) await connection.query(
-        `INSERT INTO package_duration_offers (package_id, months, price_cents, features_json, is_active)
-         SELECT package_id, ?, price_cents, features_json, is_active FROM package_duration_offers WHERE months = ?
-         ON DUPLICATE KEY UPDATE price_cents = VALUES(price_cents), features_json = VALUES(features_json), is_active = VALUES(is_active)`,
+        isPostgres
+          ? `INSERT INTO package_duration_offers (package_id, months, price_cents, features_json, is_active)
+             SELECT package_id, ?, price_cents, features_json, is_active FROM package_duration_offers WHERE months = ?
+             ON CONFLICT (package_id, months) DO UPDATE SET price_cents = EXCLUDED.price_cents, features_json = EXCLUDED.features_json, is_active = EXCLUDED.is_active`
+          : `INSERT INTO package_duration_offers (package_id, months, price_cents, features_json, is_active)
+             SELECT package_id, ?, price_cents, features_json, is_active FROM package_duration_offers WHERE months = ?
+             ON DUPLICATE KEY UPDATE price_cents = VALUES(price_cents), features_json = VALUES(features_json), is_active = VALUES(is_active)`,
         [Number(duration.months), duplicateFromMonths],
       );
     }
     const [packages] = await connection.query('SELECT id, monthly_addon_cents FROM packages WHERE deleted_at IS NULL');
     for (const pkg of packages) for (const duration of durations) await connection.query(
-      `INSERT IGNORE INTO package_duration_offers (package_id, months, price_cents, features_json, is_active)
-       VALUES (?, ?, ?, ?, ?)`,
+      isPostgres
+        ? `INSERT INTO package_duration_offers (package_id, months, price_cents, features_json, is_active)
+           VALUES (?, ?, ?, ?, ?) ON CONFLICT (package_id, months) DO NOTHING`
+        : `INSERT IGNORE INTO package_duration_offers (package_id, months, price_cents, features_json, is_active)
+           VALUES (?, ?, ?, ?, ?)`,
       [Number(pkg.id), Number(duration.months), calculatePackagePriceCents({ basePriceCents: Number(duration.basePriceCents), monthlyAddonCents: Number(pkg.monthly_addon_cents || 0), months: Number(duration.months) }), JSON.stringify([]), existingDurations.some((item) => Number(item.months) === Number(duration.months)) && duration.isActive !== false ? 1 : 0],
     );
     // Save every builder setting atomically, so no partial changes are left behind.
@@ -873,20 +883,27 @@ async function savePackage(connection, payload, id = null) {
   if (parentPackageId !== null && (!Number.isInteger(parentPackageId) || parentPackageId <= 0 || parentPackageId === Number(id))) throw Object.assign(new Error('Μη έγκυρο βασικό πακέτο.'), { status: 400 });
   if (offers.length && new Set(offers.map((offer) => offer.months)).size !== offers.length) throw Object.assign(new Error('Κάθε διάρκεια μπορεί να υπάρχει μόνο μία φορά.'), { status: 400 });
   if (id) {
-    await connection.query('UPDATE packages SET package_key = ?, name = ?, monthly_addon_cents = ?, label = ?, parent_package_id = ?, is_visible = ?, is_upgradable = ? WHERE id = ? AND deleted_at IS NULL', [key, name, addon, payload.label || null, parentPackageId ?? 0, payload.isVisible === false ? 0 : 1, payload.isUpgradable === false ? 0 : 1, id]);
+    await connection.query('UPDATE packages SET package_key = ?, name = ?, monthly_addon_cents = ?, label = ?, parent_package_id = ?, is_visible = ?, is_upgradable = ? WHERE id = ? AND deleted_at IS NULL', [key, name, addon, payload.label || null, parentPackageId ?? (isPostgres ? null : 0), payload.isVisible === false ? 0 : 1, payload.isUpgradable === false ? 0 : 1, id]);
     await connection.query('DELETE FROM package_features WHERE package_id = ?', [id]);
     if (features.length) await connection.query('INSERT INTO package_features (package_id, text, sort_order) VALUES ?', [features.map((text, index) => [id, text, index + 1])]);
     if (offers.length) {
       for (const offer of offers) await connection.query(
-        `INSERT INTO package_duration_offers (package_id, months, price_cents, features_json, is_active) VALUES (?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE price_cents = VALUES(price_cents), features_json = VALUES(features_json), is_active = VALUES(is_active)`,
+        isPostgres
+          ? `INSERT INTO package_duration_offers (package_id, months, price_cents, features_json, is_active) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (package_id, months) DO UPDATE SET price_cents = EXCLUDED.price_cents, features_json = EXCLUDED.features_json, is_active = EXCLUDED.is_active`
+          : `INSERT INTO package_duration_offers (package_id, months, price_cents, features_json, is_active) VALUES (?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE price_cents = VALUES(price_cents), features_json = VALUES(features_json), is_active = VALUES(is_active)`,
         [id, offer.months, offer.priceCents, JSON.stringify(offer.features), offer.isActive ? 1 : 0],
       );
     }
     return id;
   }
   const [[last]] = await connection.query('SELECT COALESCE(MAX(sort_order), 0) AS position FROM packages');
-  const [result] = await connection.query('INSERT INTO packages (package_key, name, monthly_addon_cents, label, sort_order, parent_package_id, is_visible, is_upgradable) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [key, name, addon, payload.label || null, Number(last.position) + 1, parentPackageId ?? 0, payload.isVisible === false ? 0 : 1, payload.isUpgradable === false ? 0 : 1]);
+  const [result] = await connection.query(
+    `INSERT INTO packages (package_key, name, monthly_addon_cents, label, sort_order, parent_package_id, is_visible, is_upgradable)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)${isPostgres ? ' RETURNING id' : ''}`,
+    [key, name, addon, payload.label || null, Number(last.position) + 1, parentPackageId ?? (isPostgres ? null : 0), payload.isVisible === false ? 0 : 1, payload.isUpgradable === false ? 0 : 1]
+  );
   if (features.length) await connection.query('INSERT INTO package_features (package_id, text, sort_order) VALUES ?', [features.map((text, index) => [result.insertId, text, index + 1])]);
   const durationRows = await connection.query('SELECT months, base_price_cents FROM package_durations ORDER BY sort_order, months').then(([rows]) => rows);
   const initialOffers = offers.length ? offers : durationRows.map((duration) => ({ months: Number(duration.months), priceCents: calculatePackagePriceCents({ basePriceCents: Number(duration.base_price_cents), monthlyAddonCents: addon, months: Number(duration.months) }), features, isActive: true }));

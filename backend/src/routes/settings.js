@@ -1,6 +1,7 @@
 import express from 'express';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import { sendMail } from '../lib/mailer.js';
 import { ensureSmtpSettingsSchema, getSmtpSettingsForAdmin, saveSmtpSettings } from '../lib/smtp-settings.js';
@@ -68,6 +69,7 @@ const allowedMenuItems = [...new Set([
 ])];
 
 export async function ensureSettingsSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS cron_settings (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -216,9 +218,12 @@ router.put('/menu', [body('items').isArray()], async (req, res) => {
   try {
     await ensureSettingsSchema(connection);
     await connection.query(
-      `INSERT INTO menu_settings (user_id, menu_config)
-       VALUES (?, ?)
-       ON DUPLICATE KEY UPDATE menu_config = VALUES(menu_config)`,
+      isPostgres
+        ? `INSERT INTO menu_settings (user_id, menu_config)
+           VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET menu_config = EXCLUDED.menu_config`
+        : `INSERT INTO menu_settings (user_id, menu_config)
+           VALUES (?, ?)
+           ON DUPLICATE KEY UPDATE menu_config = VALUES(menu_config)`,
       [req.user.id, JSON.stringify(items)]
     );
     res.json({ items });

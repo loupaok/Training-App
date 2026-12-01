@@ -1,5 +1,6 @@
 import express from 'express';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import {
   buildAuthorizeUrl,
@@ -17,6 +18,7 @@ const router = express.Router();
 router.use(authenticateToken, authorizeRole(['client']));
 
 export async function ensureDiscordSchema(connection) {
+  if (isPostgres) return;
   for (const statement of [
     'ALTER TABLE users ADD COLUMN discord_id VARCHAR(50) NULL',
     'ALTER TABLE users ADD COLUMN discord_username VARCHAR(100) NULL',
@@ -34,7 +36,7 @@ async function hasActiveSubscription(connection, clientId) {
   const [rows] = await connection.query(
     `SELECT id FROM subscriptions
      WHERE client_id = ? AND status IN ('active', 'expiring_soon')
-       AND start_date <= CURDATE() AND end_date >= CURDATE()
+       AND start_date <= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'} AND end_date >= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}
      LIMIT 1`,
     [clientId]
   );

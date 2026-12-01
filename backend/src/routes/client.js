@@ -376,9 +376,15 @@ router.post('/workout/log-set', async (req, res) => {
     const [logs] = await connection.query('SELECT id FROM workout_logs WHERE id = ? AND client_id = ? AND completed_at IS NULL', [workoutLogId, req.user.id]);
     if (!logs.length) return res.status(404).json({ message: 'Active workout not found.' });
     await connection.query(
-      `INSERT INTO workout_set_logs (workout_log_id, exercise_name, exercise_id, set_number, target_reps, reps_completed, weight_kg)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE target_reps = VALUES(target_reps), reps_completed = VALUES(reps_completed), weight_kg = VALUES(weight_kg), completed_at = CURRENT_TIMESTAMP`,
+      isPostgres
+        ? `INSERT INTO workout_set_logs (workout_log_id, exercise_name, exercise_id, set_number, target_reps, reps_completed, weight_kg)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (workout_log_id, exercise_name, set_number) DO UPDATE SET
+             target_reps = EXCLUDED.target_reps, reps_completed = EXCLUDED.reps_completed,
+             weight_kg = EXCLUDED.weight_kg, completed_at = CURRENT_TIMESTAMP`
+        : `INSERT INTO workout_set_logs (workout_log_id, exercise_name, exercise_id, set_number, target_reps, reps_completed, weight_kg)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE target_reps = VALUES(target_reps), reps_completed = VALUES(reps_completed), weight_kg = VALUES(weight_kg), completed_at = CURRENT_TIMESTAMP`,
       [workoutLogId, exerciseName, exerciseId, setNumber, targetReps, repsCompleted, weightKg]
     );
     res.json({ success: true });
@@ -459,7 +465,7 @@ router.get('/workout/active', async (req, res) => {
     const [logs] = await connection.query(
       `SELECT id, training_plan_id, day_number, day_name, started_at
        FROM workout_logs
-       WHERE client_id = ? AND completed_at IS NULL AND DATE(started_at) = CURDATE()
+       WHERE client_id = ? AND completed_at IS NULL AND ${isPostgres ? 'started_at::date = CURRENT_DATE' : 'DATE(started_at) = CURDATE()'}
        ORDER BY started_at DESC, id DESC
        LIMIT 1`,
       [req.user.id],

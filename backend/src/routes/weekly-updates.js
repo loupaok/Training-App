@@ -2302,8 +2302,11 @@ router.post('/monthly-reviews/:reviewId/remind', authorizeRole(['coach', 'admin'
       linkUrl: '/client/monthly-review',
     });
     await connection.query(
-      `INSERT INTO monthly_review_deliveries (review_id, delivery_type) VALUES (?, 'coach_reminder')
-       ON DUPLICATE KEY UPDATE created_at = NOW()`,
+      isPostgres
+        ? `INSERT INTO monthly_review_deliveries (review_id, delivery_type) VALUES (?, 'coach_reminder')
+           ON CONFLICT (review_id, delivery_type) DO UPDATE SET created_at = NOW()`
+        : `INSERT INTO monthly_review_deliveries (review_id, delivery_type) VALUES (?, 'coach_reminder')
+           ON DUPLICATE KEY UPDATE created_at = NOW()`,
       [review.id],
     );
     await logActivity(connection, {
@@ -2378,8 +2381,9 @@ router.get('/', authorizeRole(['coach', 'admin', 'moderator']), async (req, res)
     const whereClause = `WHERE ${filters.join(' AND ')}`;
 
     const [[{ total }]] = await connection.query(`SELECT COUNT(*) AS total FROM weekly_updates w ${whereClause}`, values);
+    const weekStartProjection = isPostgres ? 'w.week_start::text AS week_start' : "DATE_FORMAT(w.week_start, '%Y-%m-%d') AS week_start";
     const [rows] = await connection.query(
-      `SELECT w.id, w.client_id, w.form_id, w.answers, w.auto_snapshot, w.submitted_at, DATE_FORMAT(w.week_start, '%Y-%m-%d') AS week_start, w.is_read, w.weekly_score,
+      `SELECT w.id, w.client_id, w.form_id, w.answers, w.auto_snapshot, w.submitted_at, ${weekStartProjection}, w.is_read, w.weekly_score,
               COALESCE(w.score, w.weekly_score) AS score, w.score_tier_title,
               u.full_name AS client_name, u.email AS client_email, u.profile_photo AS client_photo
        FROM weekly_updates w
@@ -2411,8 +2415,9 @@ router.get('/:id', authorizeRole(['coach', 'admin', 'moderator']), async (req, r
     const connection = await pool.getConnection();
     await ensureWeeklyUpdateSchema(connection);
 
+    const weekStartProjection = isPostgres ? 'w.week_start::text AS week_start' : "DATE_FORMAT(w.week_start, '%Y-%m-%d') AS week_start";
     const [rows] = await connection.query(
-      `SELECT w.id, w.client_id, w.form_id, w.answers, w.auto_snapshot, w.submitted_at, DATE_FORMAT(w.week_start, '%Y-%m-%d') AS week_start, w.is_read, w.weekly_score,
+      `SELECT w.id, w.client_id, w.form_id, w.answers, w.auto_snapshot, w.submitted_at, ${weekStartProjection}, w.is_read, w.weekly_score,
               COALESCE(w.score, w.weekly_score) AS score, w.score_tier_title,
               u.full_name AS client_name, u.email AS client_email, u.profile_photo AS client_photo
        FROM weekly_updates w

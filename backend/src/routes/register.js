@@ -5,6 +5,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import bcrypt from 'bcryptjs';
 import { ensureAuthSchema, generateAccessToken, generateRefreshToken, setAuthCookies } from './auth.js';
 import { getDefaultCoachId, notifyCoaches, ensureNotificationsSchema } from './clients.js';
@@ -80,6 +81,7 @@ function isAtLeast18(dateOfBirth) {
 }
 
 async function ensureClientIntakeFilesSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS client_intake_files (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -101,6 +103,7 @@ async function ensureClientIntakeFilesSchema(connection) {
 }
 
 async function ensureSocialLinksSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS social_links (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -115,6 +118,7 @@ async function ensureSocialLinksSchema(connection) {
 }
 
 async function ensureProgressPhotoConsentSchema(connection) {
+  if (isPostgres) return;
   for (const statement of [
     "ALTER TABLE clients ADD COLUMN progress_photo_social_consent ENUM('yes', 'no') NULL",
     'ALTER TABLE clients ADD COLUMN progress_photo_social_consent_at DATETIME NULL',
@@ -144,18 +148,21 @@ function parseSocialLinks(value) {
 // coach before they've actually approved the payment — the status ENUM only
 // had post-approval states, so this adds the missing pre-approval one.
 async function ensureSubscriptionPendingStatus(connection) {
+  if (isPostgres) return;
   await connection.query(
     "ALTER TABLE subscriptions MODIFY COLUMN status ENUM('pending_payment', 'active', 'expiring_soon', 'paused', 'cancelled', 'expired') NOT NULL DEFAULT 'active'"
   );
 }
 
 async function ensureRegistrationPaymentMethods(connection) {
+  if (isPostgres) return;
   await connection.query(
     "ALTER TABLE users MODIFY COLUMN payment_method ENUM('bank', 'stripe', 'paypal', 'cash') DEFAULT 'bank'"
   );
 }
 
 async function ensureRegistrationEmailVerificationSchema(connection) {
+  if (isPostgres) return;
   try {
     await connection.query('ALTER TABLE users ADD COLUMN email_verified_at TIMESTAMP NULL');
   } catch (error) {
@@ -188,6 +195,7 @@ function verificationEmail(clientName, verificationUrl) {
 // from — subscriptions.plan_name is just a copied text snapshot, so without
 // this, points-reward lookup would have to guess by matching that text.
 export async function ensureSubscriptionPlanIdColumn(connection) {
+  if (isPostgres) return;
   try {
     await connection.query('ALTER TABLE subscriptions ADD COLUMN plan_id INT NULL');
   } catch (error) {
@@ -196,6 +204,7 @@ export async function ensureSubscriptionPlanIdColumn(connection) {
 }
 
 async function ensureRegistrationProgressSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS client_onboarding (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -348,14 +357,17 @@ router.put('/register/progress', authenticateToken, authorizeRole(['client']), [
     }
 
     await connection.query(
-      `INSERT INTO client_onboarding (client_id, onboarding_status, current_step, draft_data, onboarding_completed)
-       VALUES (?, 'in_progress', ?, ?, 0)
-       ON DUPLICATE KEY UPDATE
-         onboarding_status = 'in_progress',
-         current_step = GREATEST(current_step, VALUES(current_step)),
-         draft_data = VALUES(draft_data),
-         onboarding_completed = 0,
-         completed_at = NULL`,
+      isPostgres
+        ? `INSERT INTO client_onboarding (client_id, onboarding_status, current_step, draft_data, onboarding_completed)
+           VALUES (?, 'in_progress', ?, ?, 0)
+           ON CONFLICT (client_id) DO UPDATE SET onboarding_status = 'in_progress',
+             current_step = GREATEST(client_onboarding.current_step, EXCLUDED.current_step),
+             draft_data = EXCLUDED.draft_data, onboarding_completed = 0, completed_at = NULL`
+        : `INSERT INTO client_onboarding (client_id, onboarding_status, current_step, draft_data, onboarding_completed)
+           VALUES (?, 'in_progress', ?, ?, 0)
+           ON DUPLICATE KEY UPDATE onboarding_status = 'in_progress',
+             current_step = GREATEST(current_step, VALUES(current_step)), draft_data = VALUES(draft_data),
+             onboarding_completed = 0, completed_at = NULL`,
       [req.user.id, step, JSON.stringify(req.body.data)]
     );
     res.json({ status: 'in_progress', currentStep: step });
@@ -610,7 +622,7 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
 
     const [userResult] = await connection.query(
       `INSERT INTO users (email, password, full_name, first_name, last_name, role, status, payment_method, privacy_accepted_at, terms_accepted_at)
-       VALUES (?, ?, ?, ?, ?, 'client', 'pending_payment', ?, NOW(), NOW())`,
+       VALUES (?, ?, ?, ?, ?, 'client', 'pending_payment', ?, NOW(), NOW())${isPostgres ? ' RETURNING id' : ''}`,
       [email, hashedPassword, fullName, firstName, lastName, ['stripe', 'paypal', 'cash'].includes(paymentMethod) ? paymentMethod : 'bank']
     );
     const userId = userResult.insertId;
@@ -623,20 +635,25 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
     );
 
     await connection.query(
-      `INSERT INTO clients (user_id, date_of_birth, gender, phone, height_cm, weight_kg, target_weight_kg, fitness_goal, progress_photo_social_consent, progress_photo_social_consent_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
-       ON DUPLICATE KEY UPDATE
-         date_of_birth = VALUES(date_of_birth), gender = VALUES(gender), phone = VALUES(phone),
-         height_cm = VALUES(height_cm), weight_kg = VALUES(weight_kg), target_weight_kg = VALUES(target_weight_kg), fitness_goal = VALUES(fitness_goal),
-         progress_photo_social_consent = VALUES(progress_photo_social_consent), progress_photo_social_consent_at = NOW()`,
+      isPostgres
+        ? `INSERT INTO clients (user_id, date_of_birth, gender, phone, height_cm, weight_kg, target_weight_kg, fitness_goal, progress_photo_social_consent, progress_photo_social_consent_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+           ON CONFLICT (user_id) DO UPDATE SET date_of_birth = EXCLUDED.date_of_birth, gender = EXCLUDED.gender, phone = EXCLUDED.phone,
+             height_cm = EXCLUDED.height_cm, weight_kg = EXCLUDED.weight_kg, target_weight_kg = EXCLUDED.target_weight_kg, fitness_goal = EXCLUDED.fitness_goal,
+             progress_photo_social_consent = EXCLUDED.progress_photo_social_consent, progress_photo_social_consent_at = NOW()`
+        : `INSERT INTO clients (user_id, date_of_birth, gender, phone, height_cm, weight_kg, target_weight_kg, fitness_goal, progress_photo_social_consent, progress_photo_social_consent_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+           ON DUPLICATE KEY UPDATE date_of_birth = VALUES(date_of_birth), gender = VALUES(gender), phone = VALUES(phone),
+             height_cm = VALUES(height_cm), weight_kg = VALUES(weight_kg), target_weight_kg = VALUES(target_weight_kg), fitness_goal = VALUES(fitness_goal),
+             progress_photo_social_consent = VALUES(progress_photo_social_consent), progress_photo_social_consent_at = NOW()`,
       [userId, dateOfBirth || null, gender || null, phone, heightCm, weightKg, targetWeightKg, fitnessGoal, progressPhotoSocialConsent]
     );
 
     for (const link of parseSocialLinks(socialLinks)) {
       await connection.query(
-        `INSERT INTO social_links (user_id, platform, url)
-         VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE url = VALUES(url)`,
+        isPostgres
+          ? `INSERT INTO social_links (user_id, platform, url) VALUES (?, ?, ?) ON CONFLICT (user_id, platform) DO UPDATE SET url = EXCLUDED.url`
+          : `INSERT INTO social_links (user_id, platform, url) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE url = VALUES(url)`,
         [userId, link.platform, link.url]
       );
     }
@@ -654,8 +671,9 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
     const coachId = await getDefaultCoachId(connection);
     if (coachId) {
       await connection.query(
-        `INSERT INTO coach_clients (coach_id, client_id, status) VALUES (?, ?, 'active')
-         ON DUPLICATE KEY UPDATE status = 'active'`,
+        isPostgres
+          ? `INSERT INTO coach_clients (coach_id, client_id, status) VALUES (?, ?, 'active') ON CONFLICT (coach_id, client_id) DO UPDATE SET status = 'active'`
+          : `INSERT INTO coach_clients (coach_id, client_id, status) VALUES (?, ?, 'active') ON DUPLICATE KEY UPDATE status = 'active'`,
         [coachId, userId]
       );
 
@@ -683,9 +701,11 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
       }
 
       await connection.query(
-        `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, reminder_enabled, next_due_date)
-         VALUES (?, ?, 'weekly', ?, 1, ?)
-         ON DUPLICATE KEY UPDATE day_of_week = VALUES(day_of_week), reminder_enabled = 1, next_due_date = VALUES(next_due_date)`,
+        isPostgres
+          ? `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, reminder_enabled, next_due_date)
+             VALUES (?, ?, 'weekly', ?, 1, ?) ON CONFLICT (client_id) DO UPDATE SET day_of_week = EXCLUDED.day_of_week, reminder_enabled = 1, next_due_date = EXCLUDED.next_due_date`
+          : `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, reminder_enabled, next_due_date)
+             VALUES (?, ?, 'weekly', ?, 1, ?) ON DUPLICATE KEY UPDATE day_of_week = VALUES(day_of_week), reminder_enabled = 1, next_due_date = VALUES(next_due_date)`,
         [coachId, userId, dayOfWeek, nextDateForWeekday(dayOfWeek)]
       );
     }
@@ -697,7 +717,7 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
 
     const [subscriptionResult] = await connection.query(
       `INSERT INTO subscriptions (client_id, coach_id, plan_id, plan_name, plan_type, price, currency, start_date, end_date, status, notes, package_id, duration_months, price_cents, package_name_snapshot, features_snapshot)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?, ?, ?, ?, ?, ?)${isPostgres ? ' RETURNING id' : ''}`,
       [
         userId,
         coachId,
@@ -720,7 +740,7 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
     const referenceNumber = `REG-${String(userId).padStart(4, '0')}-${Date.now().toString().slice(-4)}`;
     const [paymentResult] = await connection.query(
       `INSERT INTO payments (client_id, coach_id, subscription_id, amount, currency, method, status, reference_number, notes, package_id, duration_months, price_cents, package_name_snapshot, features_snapshot)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)${isPostgres ? ' RETURNING id' : ''}`,
       [
         userId,
         coachId,
@@ -756,14 +776,15 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
     });
 
     await connection.query(
-      `INSERT INTO client_onboarding (client_id, onboarding_status, current_step, draft_data, onboarding_completed, completed_at)
-       VALUES (?, 'completed', 7, NULL, 1, NOW())
-       ON DUPLICATE KEY UPDATE
-         onboarding_status = 'completed',
-         current_step = 7,
-         draft_data = NULL,
-         onboarding_completed = 1,
-         completed_at = NOW()`,
+      isPostgres
+        ? `INSERT INTO client_onboarding (client_id, onboarding_status, current_step, draft_data, onboarding_completed, completed_at)
+           VALUES (?, 'completed', 7, NULL, 1, NOW())
+           ON CONFLICT (client_id) DO UPDATE SET onboarding_status = 'completed', current_step = 7,
+             draft_data = NULL, onboarding_completed = 1, completed_at = NOW()`
+        : `INSERT INTO client_onboarding (client_id, onboarding_status, current_step, draft_data, onboarding_completed, completed_at)
+           VALUES (?, 'completed', 7, NULL, 1, NOW())
+           ON DUPLICATE KEY UPDATE onboarding_status = 'completed', current_step = 7,
+             draft_data = NULL, onboarding_completed = 1, completed_at = NOW()`,
       [userId]
     );
 

@@ -351,6 +351,7 @@ export async function handleStripeWebhook(req, res) {
 }
 
 async function ensureOnboardingSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS onboarding_forms (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -737,6 +738,7 @@ async function ensurePaymentProofMediaFolder(connection, clientId, clientName) {
 }
 
 async function ensurePaymentProofColumns(connection) {
+  if (isPostgres) return;
   await ensureNotificationsSchema(connection);
   for (const statement of [
     'ALTER TABLE payments ADD COLUMN proof_url VARCHAR(500)',
@@ -753,6 +755,7 @@ async function ensurePaymentProofColumns(connection) {
 }
 
 async function ensureClientDetailColumns(connection) {
+  if (isPostgres) return;
   for (const statement of [
     'ALTER TABLE clients ADD COLUMN discord_id VARCHAR(50) NULL',
     'ALTER TABLE clients ADD COLUMN target_weight_kg DECIMAL(6,2) NULL',
@@ -773,6 +776,7 @@ async function ensureClientDetailColumns(connection) {
 }
 
 async function ensureClientSoftDeleteColumns(connection) {
+  if (isPostgres) return;
   for (const statement of [
     'ALTER TABLE clients ADD COLUMN deleted_at TIMESTAMP NULL DEFAULT NULL',
     'ALTER TABLE clients ADD COLUMN deleted_by INT NULL DEFAULT NULL',
@@ -984,7 +988,7 @@ async function refreshClientPaymentStatus(connection, clientId) {
     [clientId]
   );
   const [[pending]] = await connection.query(
-    'SELECT id FROM payments WHERE client_id = ? AND status = "pending" LIMIT 1',
+    "SELECT id FROM payments WHERE client_id = ? AND status = 'pending' LIMIT 1",
     [clientId]
   );
 
@@ -995,18 +999,19 @@ async function refreshClientPaymentStatus(connection, clientId) {
     );
   } else if (pending) {
     await connection.query(
-      'UPDATE users SET status = "pending_payment" WHERE id = ? AND role = "client"',
+      "UPDATE users SET status = 'pending_payment' WHERE id = ? AND role = 'client'",
       [clientId]
     );
   } else {
     await connection.query(
-      'UPDATE users SET status = "expired" WHERE id = ? AND role = "client"',
+      "UPDATE users SET status = 'expired' WHERE id = ? AND role = 'client'",
       [clientId]
     );
   }
 }
 
 async function ensureSubscriptionPauseSchema(connection) {
+  if (isPostgres) return;
   const [columns] = await connection.query('SHOW COLUMNS FROM subscriptions');
   const present = new Set(columns.map((column) => column.Field));
   if (!present.has('paused_at')) await connection.query('ALTER TABLE subscriptions ADD COLUMN paused_at DATETIME NULL');
@@ -1113,20 +1118,47 @@ router.post('/me/onboarding', authorizeRole(['client']), (req, res, next) => {
     );
 
     await connection.query(
-      `INSERT INTO clients (user_id, phone, date_of_birth, height_cm, weight_kg, fitness_goal, medical_notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         phone = VALUES(phone),
-         date_of_birth = VALUES(date_of_birth),
-         height_cm = VALUES(height_cm),
-         weight_kg = VALUES(weight_kg),
-         fitness_goal = VALUES(fitness_goal),
-         medical_notes = VALUES(medical_notes)`,
+      isPostgres
+        ? `INSERT INTO clients (user_id, phone, date_of_birth, height_cm, weight_kg, fitness_goal, medical_notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (user_id) DO UPDATE SET
+             phone = EXCLUDED.phone, date_of_birth = EXCLUDED.date_of_birth,
+             height_cm = EXCLUDED.height_cm, weight_kg = EXCLUDED.weight_kg,
+             fitness_goal = EXCLUDED.fitness_goal, medical_notes = EXCLUDED.medical_notes`
+        : `INSERT INTO clients (user_id, phone, date_of_birth, height_cm, weight_kg, fitness_goal, medical_notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             phone = VALUES(phone), date_of_birth = VALUES(date_of_birth),
+             height_cm = VALUES(height_cm), weight_kg = VALUES(weight_kg),
+             fitness_goal = VALUES(fitness_goal), medical_notes = VALUES(medical_notes)`,
       [req.user.id, fullPhone, dateOfBirth || null, parsedHeightCm, parsedWeightKg, goal, [healthProblem, injuries].filter(Boolean).join('\n\n') || null]
     );
 
     await connection.query(
-      `INSERT INTO onboarding_forms
+      isPostgres
+        ? `INSERT INTO onboarding_forms
+           (client_id, goal, injuries, additional_notes, date_of_birth, age, height_cm, weight_kg,
+            update_day, occupation_schedule, health_problem, cycle_history, cardio_sessions_per_week,
+            sleep_schedule, blood_tests_pdf, current_training_plan, current_nutrition_plan,
+            previous_plan_history, current_training_pdf, current_nutrition_pdf, previous_plan_pdf,
+            selected_package, payment_method, visible_to_client, submitted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NOW())
+           ON CONFLICT (client_id) DO UPDATE SET
+             goal = EXCLUDED.goal, injuries = EXCLUDED.injuries, additional_notes = EXCLUDED.additional_notes,
+             date_of_birth = EXCLUDED.date_of_birth, age = EXCLUDED.age, height_cm = EXCLUDED.height_cm,
+             weight_kg = EXCLUDED.weight_kg, update_day = EXCLUDED.update_day,
+             occupation_schedule = EXCLUDED.occupation_schedule, health_problem = EXCLUDED.health_problem,
+             cycle_history = EXCLUDED.cycle_history, cardio_sessions_per_week = EXCLUDED.cardio_sessions_per_week,
+             sleep_schedule = EXCLUDED.sleep_schedule,
+             blood_tests_pdf = COALESCE(EXCLUDED.blood_tests_pdf, onboarding_forms.blood_tests_pdf),
+             current_training_plan = EXCLUDED.current_training_plan, current_nutrition_plan = EXCLUDED.current_nutrition_plan,
+             previous_plan_history = EXCLUDED.previous_plan_history,
+             current_training_pdf = COALESCE(EXCLUDED.current_training_pdf, onboarding_forms.current_training_pdf),
+             current_nutrition_pdf = COALESCE(EXCLUDED.current_nutrition_pdf, onboarding_forms.current_nutrition_pdf),
+             previous_plan_pdf = COALESCE(EXCLUDED.previous_plan_pdf, onboarding_forms.previous_plan_pdf),
+             selected_package = EXCLUDED.selected_package, payment_method = EXCLUDED.payment_method,
+             visible_to_client = 0, submitted_at = COALESCE(onboarding_forms.submitted_at, NOW())`
+        : `INSERT INTO onboarding_forms
          (client_id, goal, injuries, additional_notes, date_of_birth, age, height_cm, weight_kg,
           update_day, occupation_schedule, health_problem, cycle_history, cardio_sessions_per_week,
           sleep_schedule, blood_tests_pdf, current_training_plan, current_nutrition_plan,
@@ -1186,7 +1218,29 @@ router.post('/me/onboarding', authorizeRole(['client']), (req, res, next) => {
     );
 
     await connection.query(
-      `INSERT INTO client_onboarding
+      isPostgres
+        ? `INSERT INTO client_onboarding
+           (client_id, goal, date_of_birth, age, height_cm, update_day, occupation_schedule, health_problem,
+            injuries, cycle_history, cardio_sessions_per_week, sleep_schedule, blood_tests_pdf,
+            current_training_plan, current_nutrition_plan, previous_plan_history,
+            current_training_pdf, current_nutrition_pdf, previous_plan_pdf,
+            selected_package, payment_method, onboarding_completed, completed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW())
+           ON CONFLICT (client_id) DO UPDATE SET
+             goal = EXCLUDED.goal, date_of_birth = EXCLUDED.date_of_birth, age = EXCLUDED.age,
+             height_cm = EXCLUDED.height_cm, update_day = EXCLUDED.update_day,
+             occupation_schedule = EXCLUDED.occupation_schedule, health_problem = EXCLUDED.health_problem,
+             injuries = EXCLUDED.injuries, cycle_history = EXCLUDED.cycle_history,
+             cardio_sessions_per_week = EXCLUDED.cardio_sessions_per_week, sleep_schedule = EXCLUDED.sleep_schedule,
+             blood_tests_pdf = COALESCE(EXCLUDED.blood_tests_pdf, client_onboarding.blood_tests_pdf),
+             current_training_plan = EXCLUDED.current_training_plan, current_nutrition_plan = EXCLUDED.current_nutrition_plan,
+             previous_plan_history = EXCLUDED.previous_plan_history,
+             current_training_pdf = COALESCE(EXCLUDED.current_training_pdf, client_onboarding.current_training_pdf),
+             current_nutrition_pdf = COALESCE(EXCLUDED.current_nutrition_pdf, client_onboarding.current_nutrition_pdf),
+             previous_plan_pdf = COALESCE(EXCLUDED.previous_plan_pdf, client_onboarding.previous_plan_pdf),
+             selected_package = EXCLUDED.selected_package, payment_method = EXCLUDED.payment_method,
+             onboarding_completed = 1, completed_at = NOW()`
+        : `INSERT INTO client_onboarding
          (client_id, goal, date_of_birth, age, height_cm, update_day, occupation_schedule, health_problem,
           injuries, cycle_history, cardio_sessions_per_week, sleep_schedule, blood_tests_pdf,
           current_training_plan, current_nutrition_plan, previous_plan_history,
@@ -1244,28 +1298,44 @@ router.post('/me/onboarding', authorizeRole(['client']), (req, res, next) => {
     const links = normalizeSocialLinks(socialLinks);
     for (const link of links) {
       await connection.query(
-        `INSERT INTO social_links (user_id, platform, url)
-         VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE url = VALUES(url)`,
+        isPostgres
+          ? `INSERT INTO social_links (user_id, platform, url)
+             VALUES (?, ?, ?)
+             ON CONFLICT (user_id, platform) DO UPDATE SET url = EXCLUDED.url`
+          : `INSERT INTO social_links (user_id, platform, url)
+             VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE url = VALUES(url)`,
         [req.user.id, link.platform, link.url]
       );
     }
 
     if (coachId) {
       await connection.query(
-        `INSERT INTO coach_clients (coach_id, client_id, status)
-         VALUES (?, ?, 'active')
-         ON DUPLICATE KEY UPDATE status = 'active'`,
+        isPostgres
+          ? `INSERT INTO coach_clients (coach_id, client_id, status)
+             VALUES (?, ?, 'active')
+             ON CONFLICT (coach_id, client_id) DO UPDATE SET status = 'active'`
+          : `INSERT INTO coach_clients (coach_id, client_id, status)
+             VALUES (?, ?, 'active')
+             ON DUPLICATE KEY UPDATE status = 'active'`,
         [coachId, req.user.id]
       );
 
       await connection.query(
-        `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, reminder_enabled, next_due_date)
-         VALUES (?, ?, 'weekly', ?, 1, ?)
-         ON DUPLICATE KEY UPDATE
-           day_of_week = VALUES(day_of_week),
-           reminder_enabled = 1,
-           next_due_date = VALUES(next_due_date)`,
+        isPostgres
+          ? `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, reminder_enabled, next_due_date)
+             VALUES (?, ?, 'weekly', ?, 1, ?)
+             ON CONFLICT (coach_id, client_id) DO UPDATE
+             SET frequency = EXCLUDED.frequency,
+                 day_of_week = EXCLUDED.day_of_week,
+                 reminder_enabled = 1,
+                 next_due_date = EXCLUDED.next_due_date`
+          : `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, reminder_enabled, next_due_date)
+             VALUES (?, ?, 'weekly', ?, 1, ?)
+             ON DUPLICATE KEY UPDATE
+               day_of_week = VALUES(day_of_week),
+               reminder_enabled = 1,
+               next_due_date = VALUES(next_due_date)`,
         [coachId, req.user.id, updateDay, nextDateForWeekday(updateDay)]
       );
     }
@@ -1447,7 +1517,9 @@ router.put('/me/profile', authorizeRole(['client']), [
     }
 
     const [[existingClient]] = await connection.query(
-      "SELECT DATE_FORMAT(date_of_birth, '%Y-%m-%d') AS date_of_birth FROM clients WHERE user_id = ? LIMIT 1",
+      isPostgres
+        ? 'SELECT date_of_birth::text AS date_of_birth FROM clients WHERE user_id = ? LIMIT 1'
+        : "SELECT DATE_FORMAT(date_of_birth, '%Y-%m-%d') AS date_of_birth FROM clients WHERE user_id = ? LIMIT 1",
       [req.user.id]
     );
     const storedDateOfBirth = existingClient?.date_of_birth || null;
@@ -1469,21 +1541,40 @@ router.put('/me/profile', authorizeRole(['client']), [
     );
 
     await connection.query(
-      `INSERT INTO clients (user_id, phone, gender, date_of_birth, height_cm, weight_kg, fitness_goal, medical_notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         phone = VALUES(phone),
-         gender = VALUES(gender),
-         date_of_birth = VALUES(date_of_birth),
-         height_cm = VALUES(height_cm),
-         weight_kg = VALUES(weight_kg),
-         fitness_goal = VALUES(fitness_goal),
-         medical_notes = VALUES(medical_notes)`,
+      isPostgres
+        ? `INSERT INTO clients (user_id, phone, gender, date_of_birth, height_cm, weight_kg, fitness_goal, medical_notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (user_id) DO UPDATE SET
+             phone = EXCLUDED.phone, gender = EXCLUDED.gender,
+             date_of_birth = EXCLUDED.date_of_birth, height_cm = EXCLUDED.height_cm,
+             weight_kg = EXCLUDED.weight_kg, fitness_goal = EXCLUDED.fitness_goal,
+             medical_notes = EXCLUDED.medical_notes`
+        : `INSERT INTO clients (user_id, phone, gender, date_of_birth, height_cm, weight_kg, fitness_goal, medical_notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             phone = VALUES(phone), gender = VALUES(gender),
+             date_of_birth = VALUES(date_of_birth), height_cm = VALUES(height_cm),
+             weight_kg = VALUES(weight_kg), fitness_goal = VALUES(fitness_goal),
+             medical_notes = VALUES(medical_notes)`,
       [req.user.id, phone || null, gender || null, lockedDateOfBirth, parsedHeightCm, parsedWeightKg, goal || null, [healthProblem, injuries].filter(Boolean).join('\n\n') || null]
     );
 
     await connection.query(
-      `INSERT INTO onboarding_forms
+      isPostgres
+        ? `INSERT INTO onboarding_forms
+           (client_id, goal, injuries, date_of_birth, age, height_cm, weight_kg, update_day,
+            occupation_schedule, health_problem, cycle_history, cardio_sessions_per_week,
+            sleep_schedule, current_training_plan, current_nutrition_plan, previous_plan_history, visible_to_client)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+           ON CONFLICT (client_id) DO UPDATE SET
+             goal = EXCLUDED.goal, injuries = EXCLUDED.injuries, date_of_birth = EXCLUDED.date_of_birth,
+             age = EXCLUDED.age, height_cm = EXCLUDED.height_cm, weight_kg = EXCLUDED.weight_kg,
+             update_day = EXCLUDED.update_day, occupation_schedule = EXCLUDED.occupation_schedule,
+             health_problem = EXCLUDED.health_problem, cycle_history = EXCLUDED.cycle_history,
+             cardio_sessions_per_week = EXCLUDED.cardio_sessions_per_week, sleep_schedule = EXCLUDED.sleep_schedule,
+             current_training_plan = EXCLUDED.current_training_plan, current_nutrition_plan = EXCLUDED.current_nutrition_plan,
+             previous_plan_history = EXCLUDED.previous_plan_history, visible_to_client = 0`
+        : `INSERT INTO onboarding_forms
          (client_id, goal, injuries, date_of_birth, age, height_cm, weight_kg, update_day,
           occupation_schedule, health_problem, cycle_history, cardio_sessions_per_week,
           sleep_schedule, current_training_plan, current_nutrition_plan, previous_plan_history, visible_to_client)
@@ -1538,9 +1629,15 @@ router.put('/me/profile', authorizeRole(['client']), [
       const normalizedUpdateDay = Number(updateDay);
       const coachId = await getDefaultCoachId(connection);
       await connection.query(
-        `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, reminder_enabled, next_due_date)
-         VALUES (?, ?, 'weekly', ?, 1, ?)
-         ON DUPLICATE KEY UPDATE day_of_week = VALUES(day_of_week), next_due_date = VALUES(next_due_date), reminder_enabled = 1`,
+        isPostgres
+          ? `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, reminder_enabled, next_due_date)
+             VALUES (?, ?, 'weekly', ?, 1, ?)
+             ON CONFLICT (coach_id, client_id) DO UPDATE
+             SET frequency = EXCLUDED.frequency, day_of_week = EXCLUDED.day_of_week,
+                 next_due_date = EXCLUDED.next_due_date, reminder_enabled = 1`
+          : `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, reminder_enabled, next_due_date)
+             VALUES (?, ?, 'weekly', ?, 1, ?)
+             ON DUPLICATE KEY UPDATE day_of_week = VALUES(day_of_week), next_due_date = VALUES(next_due_date), reminder_enabled = 1`,
         [coachId, req.user.id, normalizedUpdateDay, nextDateForWeekday(normalizedUpdateDay)]
       );
       await syncUpdateDayQuestionnaireAnswer(connection, req.user.id, normalizedUpdateDay);
@@ -1738,14 +1835,14 @@ router.post('/me/billing', authorizeRole(['client']), [
        FROM subscriptions
        WHERE client_id = ?
          AND status IN ('active', 'expiring_soon')
-         AND start_date <= CURDATE()
-         AND end_date >= CURDATE()
+         AND start_date <= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}
+         AND end_date >= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}
        LIMIT 1`,
       [req.user.id]
     );
     if (!activeSubscriptions.length) {
       await connection.query(
-        'UPDATE users SET status = "pending_payment", approved_at = NULL, approved_by = NULL WHERE id = ? AND role = "client"',
+        "UPDATE users SET status = 'pending_payment', approved_at = NULL, approved_by = NULL WHERE id = ? AND role = 'client'",
         [req.user.id]
       );
     }
@@ -1884,10 +1981,10 @@ router.post('/me/billing/:paymentId/cancel-online', authorizeRole(['client']), a
     await connection.query("UPDATE subscriptions SET status = 'cancelled' WHERE id = ? AND status = 'pending_payment'", [payments[0].subscription_id]);
     const [activeSubscriptions] = await connection.query(
       `SELECT id FROM subscriptions WHERE client_id = ? AND status IN ('active', 'expiring_soon')
-       AND start_date <= CURDATE() AND end_date >= CURDATE() LIMIT 1`,
+       AND start_date <= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'} AND end_date >= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'} LIMIT 1`,
       [req.user.id]
     );
-    if (!activeSubscriptions.length) await connection.query('UPDATE users SET status = "inactive" WHERE id = ? AND role = "client"', [req.user.id]);
+    if (!activeSubscriptions.length) await connection.query("UPDATE users SET status = 'inactive' WHERE id = ? AND role = 'client'", [req.user.id]);
     await connection.commit();
     return res.json({ success: true });
   } catch (error) {
@@ -1995,7 +2092,7 @@ router.post('/me/billing/:paymentId/paypal-capture', authorizeRole(['client']), 
   if (!paymentId || !orderId) return res.status(400).json({ message: 'Μη έγκυρη παραγγελία PayPal.' });
   const connection = await pool.getConnection();
   try {
-    const [rows] = await connection.query('SELECT id FROM payments WHERE id = ? AND client_id = ? AND status = "pending" AND method = "paypal" AND reference_number = ? LIMIT 1', [paymentId, req.user.id, orderId]);
+    const [rows] = await connection.query("SELECT id FROM payments WHERE id = ? AND client_id = ? AND status = 'pending' AND method = 'paypal' AND reference_number = ? LIMIT 1", [paymentId, req.user.id, orderId]);
     if (!rows.length) return res.status(400).json({ message: 'Η παραγγελία PayPal δεν βρέθηκε.' });
     const { baseUrl, accessToken } = await getPayPalAccessToken();
     const response = await fetch(`${baseUrl}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' } });
@@ -2128,6 +2225,11 @@ router.get('/', authorizeRole(['coach', 'admin', 'moderator']), async (req, res)
     await ensureClientSoftDeleteColumns(connection);
     const search = String(req.query.search || '').trim();
     const searchLimit = search ? ' LIMIT 12' : '';
+    const currentDate = isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
+    const nextUpdateFallback = isPostgres
+      ? "(CURRENT_DATE + (((ofm.update_day - EXTRACT(DOW FROM CURRENT_DATE)::int + 7) % 7) * INTERVAL '1 day'))"
+      : 'DATE_ADD(CURDATE(), INTERVAL ((ofm.update_day - DAYOFWEEK(CURDATE()) + 1 + 7) % 7) DAY)';
+    const expiringSoonEnd = isPostgres ? "CURRENT_DATE + INTERVAL '7 days'" : 'DATE_ADD(CURDATE(), INTERVAL 7 DAY)';
 
     let rows;
     if (req.user.role === 'admin' || req.user.role === 'moderator' || req.user.role === 'coach') {
@@ -2142,11 +2244,11 @@ router.get('/', authorizeRole(['coach', 'admin', 'moderator']), async (req, res)
       [rows] = await connection.query(
         `SELECT u.id, u.email, u.full_name, u.profile_photo, u.is_active, u.status AS user_status,
                 u.created_at, u.last_seen_at,
-                CASE WHEN u.last_seen_at >= DATE_SUB(NOW(), INTERVAL 15 MINUTE) THEN 1 ELSE 0 END AS is_online,
+                CASE WHEN u.last_seen_at >= ${isPostgres ? "CURRENT_TIMESTAMP - INTERVAL '15 minutes'" : 'DATE_SUB(NOW(), INTERVAL 15 MINUTE)'} THEN 1 ELSE 0 END AS is_online,
                 c.phone, c.gender, c.date_of_birth, c.height_cm, c.weight_kg, c.fitness_goal, c.coach_notes,
                 cc.status AS coaching_status, cc.coach_id,
                 COALESCE(us.day_of_week, ofm.update_day) AS update_day,
-                COALESCE(us.next_due_date, CASE WHEN ofm.update_day IS NOT NULL THEN DATE_ADD(CURDATE(), INTERVAL ((ofm.update_day - DAYOFWEEK(CURDATE()) + 1 + 7) % 7) DAY) ELSE NULL END) AS next_update_date,
+                COALESCE(us.next_due_date, CASE WHEN ofm.update_day IS NOT NULL THEN ${nextUpdateFallback} ELSE NULL END) AS next_update_date,
                 ofm.submitted_at AS onboarding_submitted_at,
                 wu.weight_kg AS latest_update_weight,
                 wu.submitted_at AS latest_update_at,
@@ -2155,7 +2257,7 @@ router.get('/', authorizeRole(['coach', 'admin', 'moderator']), async (req, res)
                 s.status AS subscription_status,
                 s.end_date AS subscription_end_date,
                 CASE
-                  WHEN s.end_date IS NOT NULL AND s.end_date >= CURDATE() AND s.end_date <= DATE_ADD(CURDATE(), INTERVAL 7 DAY) THEN 1
+                  WHEN s.end_date IS NOT NULL AND s.end_date >= ${currentDate} AND s.end_date <= ${expiringSoonEnd} THEN 1
                   ELSE 0
                 END AS is_expiring_soon,
                 CASE
@@ -2175,8 +2277,8 @@ router.get('/', authorizeRole(['coach', 'admin', 'moderator']), async (req, res)
            FROM subscriptions s2
            WHERE s2.client_id = u.id
              AND s2.status IN ('active', 'expiring_soon')
-             AND s2.start_date <= CURDATE()
-             AND s2.end_date >= CURDATE()
+             AND s2.start_date <= ${currentDate}
+             AND s2.end_date >= ${currentDate}
            ORDER BY s2.end_date DESC
            LIMIT 1
          )
@@ -2209,11 +2311,11 @@ router.get('/', authorizeRole(['coach', 'admin', 'moderator']), async (req, res)
       [rows] = await connection.query(
         `SELECT u.id, u.email, u.full_name, u.profile_photo, u.is_active, u.status AS user_status,
                 u.created_at, u.last_seen_at,
-                CASE WHEN u.last_seen_at >= DATE_SUB(NOW(), INTERVAL 15 MINUTE) THEN 1 ELSE 0 END AS is_online,
+                CASE WHEN u.last_seen_at >= ${isPostgres ? "CURRENT_TIMESTAMP - INTERVAL '15 minutes'" : 'DATE_SUB(NOW(), INTERVAL 15 MINUTE)'} THEN 1 ELSE 0 END AS is_online,
                 c.phone, c.gender, c.date_of_birth, c.height_cm, c.weight_kg, c.fitness_goal,
                 cc.status AS coaching_status,
                 COALESCE(us.day_of_week, ofm.update_day) AS update_day,
-                COALESCE(us.next_due_date, CASE WHEN ofm.update_day IS NOT NULL THEN DATE_ADD(CURDATE(), INTERVAL ((ofm.update_day - DAYOFWEEK(CURDATE()) + 1 + 7) % 7) DAY) ELSE NULL END) AS next_update_date,
+                COALESCE(us.next_due_date, CASE WHEN ofm.update_day IS NOT NULL THEN ${nextUpdateFallback} ELSE NULL END) AS next_update_date,
                 ofm.submitted_at AS onboarding_submitted_at,
                 wu.weight_kg AS latest_update_weight,
                 wu.submitted_at AS latest_update_at,
@@ -2222,7 +2324,7 @@ router.get('/', authorizeRole(['coach', 'admin', 'moderator']), async (req, res)
                 s.status AS subscription_status,
                 s.end_date AS subscription_end_date,
                 CASE
-                  WHEN s.end_date IS NOT NULL AND s.end_date >= CURDATE() AND s.end_date <= DATE_ADD(CURDATE(), INTERVAL 7 DAY) THEN 1
+                  WHEN s.end_date IS NOT NULL AND s.end_date >= ${currentDate} AND s.end_date <= ${expiringSoonEnd} THEN 1
                   ELSE 0
                 END AS is_expiring_soon,
                 CASE
@@ -2241,8 +2343,8 @@ router.get('/', authorizeRole(['coach', 'admin', 'moderator']), async (req, res)
            FROM subscriptions s2
            WHERE s2.client_id = u.id
              AND s2.status IN ('active', 'expiring_soon')
-             AND s2.start_date <= CURDATE()
-             AND s2.end_date >= CURDATE()
+             AND s2.start_date <= ${currentDate}
+             AND s2.end_date >= ${currentDate}
            ORDER BY s2.end_date DESC
            LIMIT 1
          )
@@ -2310,7 +2412,7 @@ router.get('/admin/notifications', authorizeRole(['coach', 'admin', 'moderator']
        FROM notifications n
        LEFT JOIN users u ON u.id = n.client_id
        WHERE n.user_id = ?
-         ${recentOnly ? 'AND (n.created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) OR n.read_at IS NULL)' : ''}
+         ${recentOnly ? `AND (n.created_at >= ${isPostgres ? "NOW() - INTERVAL '30 days'" : 'DATE_SUB(NOW(), INTERVAL 30 DAY)'} OR n.read_at IS NULL)` : ''}
        ORDER BY n.created_at DESC
        LIMIT ${recentOnly ? 10 : 100}`,
       [req.user.id]
@@ -2432,9 +2534,11 @@ router.put('/me/notification-preferences', authorizeRole(['client']), async (req
     await ensureNotificationsSchema(connection);
     for (const preference of sanitized) {
       await connection.query(
-        `INSERT INTO notification_preferences (user_id, category, push_enabled, email_enabled)
-         VALUES (?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE push_enabled = VALUES(push_enabled), email_enabled = VALUES(email_enabled)`,
+        isPostgres
+          ? `INSERT INTO notification_preferences (user_id, category, push_enabled, email_enabled)
+             VALUES (?, ?, ?, ?) ON CONFLICT (user_id, category) DO UPDATE SET push_enabled = EXCLUDED.push_enabled, email_enabled = EXCLUDED.email_enabled`
+          : `INSERT INTO notification_preferences (user_id, category, push_enabled, email_enabled)
+             VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE push_enabled = VALUES(push_enabled), email_enabled = VALUES(email_enabled)`,
         [req.user.id, preference.category, preference.pushEnabled ? 1 : 0, preference.emailEnabled ? 1 : 0],
       );
     }
@@ -2456,7 +2560,7 @@ router.get('/me/notifications', authorizeRole(['client']), async (req, res) => {
     const recentOnly = req.query.recent === 'true';
     const [notificationRows] = await connection.query(
       `SELECT * FROM notifications
-       WHERE user_id = ? ${recentOnly ? 'AND (created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) OR read_at IS NULL)' : ''}
+       WHERE user_id = ? ${recentOnly ? `AND (created_at >= ${isPostgres ? "NOW() - INTERVAL '30 days'" : 'DATE_SUB(NOW(), INTERVAL 30 DAY)'} OR read_at IS NULL)` : ''}
        ORDER BY created_at DESC LIMIT ${recentOnly ? 10 : 100}`,
       [req.user.id]
     );
@@ -2486,6 +2590,7 @@ router.get('/me/notifications', authorizeRole(['client']), async (req, res) => {
 });
 
 async function ensurePushSubscriptionsSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS push_subscriptions (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -2526,9 +2631,11 @@ router.post('/push/subscribe', [
     await ensurePushSubscriptionsSchema(connection);
     const { endpoint, keys, userAgent } = req.body;
     await connection.query(
-      `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), p256dh = VALUES(p256dh), auth = VALUES(auth), user_agent = VALUES(user_agent)`,
+      isPostgres
+        ? `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent)
+           VALUES (?, ?, ?, ?, ?) ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, user_agent = EXCLUDED.user_agent`
+        : `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent)
+           VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), p256dh = VALUES(p256dh), auth = VALUES(auth), user_agent = VALUES(user_agent)`,
       [req.user.id, endpoint, keys.p256dh, keys.auth, userAgent || null]
     );
     res.status(201).json({ message: 'Subscribed to push notifications' });
@@ -2603,7 +2710,7 @@ router.delete('/push/subscriptions/:id', async (req, res) => {
 
 async function canAccessClientActivity(connection, user, clientId) {
   const [clients] = await connection.query(
-    'SELECT id FROM users WHERE id = ? AND role = "client" LIMIT 1',
+    "SELECT id FROM users WHERE id = ? AND role = 'client' LIMIT 1",
     [clientId]
   );
   if (!clients.length) return { allowed: false, status: 404, message: 'Client not found' };
@@ -3915,11 +4022,12 @@ router.get('/:id', authorizeRole(['coach', 'admin', 'moderator']), async (req, r
     await ensureDiscordSchema(connection);
     await ensurePackagesSchema(connection);
 
+    const birthDateProjection = isPostgres ? 'c.date_of_birth::text AS date_of_birth' : "DATE_FORMAT(c.date_of_birth, '%Y-%m-%d') AS date_of_birth";
     const [rows] = await connection.query(
       `SELECT u.id, u.email, u.full_name, u.profile_photo, u.bio, u.is_active,
               u.status AS user_status, u.created_at, u.last_seen_at,
               u.discord_id AS discord_oauth_id, u.discord_username AS discord_oauth_username,
-              DATE_FORMAT(c.date_of_birth, '%Y-%m-%d') AS date_of_birth, c.gender, c.phone, c.height_cm, c.weight_kg, c.target_weight_kg, c.is_demo, c.demo_updates_enabled,
+              ${birthDateProjection}, c.gender, c.phone, c.height_cm, c.weight_kg, c.target_weight_kg, c.is_demo, c.demo_updates_enabled,
               c.progress_photo_social_consent, c.progress_photo_social_consent_at,
               c.fitness_goal, c.medical_notes, c.coach_notes, c.discord_id,
               c.emergency_contact_name, c.emergency_contact_phone, c.deleted_at, c.deleted_by,
@@ -3959,14 +4067,16 @@ router.get('/:id', authorizeRole(['coach', 'admin', 'moderator']), async (req, r
       if (error.code !== 'ER_NO_SUCH_TABLE') throw error;
     }
     const registrationBody = await getRegistrationBodyFallback(connection, req.params.id);
+    const currentDate = isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
+    const daysRemaining = isPostgres ? '(end_date - CURRENT_DATE)' : 'DATEDIFF(end_date, CURDATE())';
     const [subscriptionRows] = await connection.query(
       `SELECT id, plan_name, price, currency, start_date, end_date, status, package_id, duration_months,
-              DATEDIFF(end_date, CURDATE()) AS days_remaining
+              ${daysRemaining} AS days_remaining
        FROM subscriptions
        WHERE client_id = ?
          AND status IN ('active', 'expiring_soon', 'paused', 'cancelled', 'expired')
        ORDER BY
-         CASE WHEN status IN ('active', 'expiring_soon') AND start_date <= CURDATE() AND end_date >= CURDATE() THEN 0 ELSE 1 END,
+         CASE WHEN status IN ('active', 'expiring_soon') AND start_date <= ${currentDate} AND end_date >= ${currentDate} THEN 0 ELSE 1 END,
          end_date DESC
        LIMIT 1`,
       [req.params.id]
@@ -3977,7 +4087,7 @@ router.get('/:id', authorizeRole(['coach', 'admin', 'moderator']), async (req, r
        INNER JOIN payments p ON p.subscription_id = s.id AND p.status = 'completed'
        WHERE s.client_id = ?
          AND s.status = 'active'
-         AND s.start_date > CURDATE()
+         AND s.start_date > ${currentDate}
        ORDER BY s.start_date ASC`,
       [req.params.id]
     );
@@ -4177,7 +4287,7 @@ router.post('/:id/payments', authorizeRole(['coach', 'admin']), [
     await connection.beginTransaction();
 
     const [clientRows] = await connection.query(
-      'SELECT id FROM users WHERE id = ? AND role = "client" LIMIT 1',
+      "SELECT id FROM users WHERE id = ? AND role = 'client' LIMIT 1",
       [clientId]
     );
     if (!clientRows.length) {
@@ -4209,7 +4319,7 @@ router.post('/:id/payments', authorizeRole(['coach', 'admin']), [
       const [subscriptionResult] = await connection.query(
         `INSERT INTO subscriptions
            (client_id, coach_id, plan_id, plan_name, plan_type, price, currency, start_date, end_date, status, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)${isPostgres ? ' RETURNING id' : ''}`,
         [clientId, req.user.id, plan?.id || null, planName, planType, planPrice, currency, startDate, endDate, notes || null]
       );
       subscriptionId = subscriptionResult.insertId;
@@ -4217,12 +4327,12 @@ router.post('/:id/payments', authorizeRole(['coach', 'admin']), [
 
     const [paymentResult] = await connection.query(
       `INSERT INTO payments (client_id, coach_id, subscription_id, amount, currency, method, status, notes, paid_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'completed', ?, NOW())`,
+       VALUES (?, ?, ?, ?, ?, ?, 'completed', ?, NOW())${isPostgres ? ' RETURNING id' : ''}`,
       [clientId, req.user.id, subscriptionId, amount, currency, method, notes || null]
     );
 
     await connection.query(
-      'UPDATE users SET status = "active", approved_at = COALESCE(approved_at, NOW()), approved_by = COALESCE(approved_by, ?) WHERE id = ? AND role = "client"',
+      "UPDATE users SET status = 'active', approved_at = COALESCE(approved_at, NOW()), approved_by = COALESCE(approved_by, ?) WHERE id = ? AND role = 'client'",
       [req.user.id, clientId]
     );
     await logClientActivity(connection, {
@@ -4341,7 +4451,7 @@ router.post('/:id/payments/manual', authorizeRoleOrPermission(['coach', 'admin']
     const method = req.body.method === 'bank' ? 'bank_transfer' : req.body.method;
     const hasCustomAmount = customAmount != null && customAmount !== '';
 
-    const [clientRows] = await connection.query('SELECT id FROM users WHERE id = ? AND role = "client" LIMIT 1', [clientId]);
+    const [clientRows] = await connection.query("SELECT id FROM users WHERE id = ? AND role = 'client' LIMIT 1", [clientId]);
     if (!clientRows.length) {
       connection.release();
       return res.status(404).json({ message: 'Client not found' });
@@ -4419,7 +4529,7 @@ router.post('/:id/payments/manual', authorizeRoleOrPermission(['coach', 'admin']
     );
 
     await connection.query(
-      'UPDATE users SET status = "active", approved_at = COALESCE(approved_at, NOW()), approved_by = COALESCE(approved_by, ?) WHERE id = ? AND role = "client"',
+      "UPDATE users SET status = 'active', approved_at = COALESCE(approved_at, NOW()), approved_by = COALESCE(approved_by, ?) WHERE id = ? AND role = 'client'",
       [req.user.id, clientId]
     );
 
@@ -4916,9 +5026,17 @@ router.put('/:id/settings', authorizeRole(['coach', 'admin', 'moderator']), [
     if (req.body.updateDay !== undefined && Number(req.body.updateDay) !== Number(before.settings.updateDayOfWeek)) {
       const day = Number(req.body.updateDay);
       await connection.query(
-        `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, next_due_date)
-         VALUES (?, ?, 'weekly', ?, ?)
-         ON DUPLICATE KEY UPDATE day_of_week = VALUES(day_of_week), next_due_date = VALUES(next_due_date)`,
+        isPostgres
+          ? `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, next_due_date)
+             VALUES (?, ?, 'weekly', ?, ?)
+             ON CONFLICT (coach_id, client_id) DO UPDATE
+             SET coach_id = EXCLUDED.coach_id,
+                 frequency = EXCLUDED.frequency,
+                 day_of_week = EXCLUDED.day_of_week,
+                 next_due_date = EXCLUDED.next_due_date`
+          : `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, next_due_date)
+             VALUES (?, ?, 'weekly', ?, ?)
+             ON DUPLICATE KEY UPDATE day_of_week = VALUES(day_of_week), next_due_date = VALUES(next_due_date)`,
         [before.settings.coachId || req.user.id, clientId, day, nextDateForWeekday(day)]
       );
       await logProfileChange(connection, {
@@ -4929,9 +5047,16 @@ router.put('/:id/settings', authorizeRole(['coach', 'admin', 'moderator']), [
 
     if (req.body.reminderEnabled !== undefined && Boolean(req.body.reminderEnabled) !== Boolean(before.settings.reminderEnabled)) {
       await connection.query(
-        `INSERT INTO update_schedule (coach_id, client_id, frequency, reminder_enabled)
-         VALUES (?, ?, 'weekly', ?)
-         ON DUPLICATE KEY UPDATE reminder_enabled = VALUES(reminder_enabled)`,
+        isPostgres
+          ? `INSERT INTO update_schedule (coach_id, client_id, frequency, reminder_enabled)
+             VALUES (?, ?, 'weekly', ?)
+             ON CONFLICT (coach_id, client_id) DO UPDATE
+             SET coach_id = EXCLUDED.coach_id,
+                 frequency = EXCLUDED.frequency,
+                 reminder_enabled = EXCLUDED.reminder_enabled`
+          : `INSERT INTO update_schedule (coach_id, client_id, frequency, reminder_enabled)
+             VALUES (?, ?, 'weekly', ?)
+             ON DUPLICATE KEY UPDATE reminder_enabled = VALUES(reminder_enabled)`,
         [before.settings.coachId || req.user.id, clientId, req.body.reminderEnabled ? 1 : 0]
       );
       await logProfileChange(connection, {
@@ -4945,8 +5070,11 @@ router.put('/:id/settings', authorizeRole(['coach', 'admin', 'moderator']), [
       if (!newCoach) return res.status(400).json({ message: 'Coach not found' });
       await connection.query("UPDATE coach_clients SET status = 'inactive' WHERE client_id = ? AND status = 'active'", [clientId]);
       await connection.query(
-        `INSERT INTO coach_clients (coach_id, client_id, status) VALUES (?, ?, 'active')
-         ON DUPLICATE KEY UPDATE status = 'active'`,
+        isPostgres
+          ? `INSERT INTO coach_clients (coach_id, client_id, status) VALUES (?, ?, 'active')
+             ON CONFLICT (coach_id, client_id) DO UPDATE SET status = 'active'`
+          : `INSERT INTO coach_clients (coach_id, client_id, status) VALUES (?, ?, 'active')
+             ON DUPLICATE KEY UPDATE status = 'active'`,
         [req.body.coachId, clientId]
       );
       await logProfileChange(connection, {
@@ -5294,15 +5422,24 @@ router.post('/demo', authorizeRole(['coach', 'admin']), async (req, res) => {
     if (!clientId) {
       const passwordHash = await bcrypt.hash(password, 10);
       const [created] = await connection.query(
-        'INSERT INTO users (email, password, full_name, role, is_active, status) VALUES (?, ?, ?, "client", 1, "active")',
+        "INSERT INTO users (email, password, full_name, role, is_active, status) VALUES (?, ?, ?, 'client', 1, 'active')",
         [email, passwordHash, 'Demo Client']
       );
       clientId = created.insertId;
     } else {
-      await connection.query('UPDATE users SET full_name = ?, is_active = 1, status = "active" WHERE id = ?', ['Demo Client', clientId]);
+      await connection.query("UPDATE users SET full_name = ?, is_active = 1, status = 'active' WHERE id = ?", ['Demo Client', clientId]);
     }
     await connection.query(
-      `INSERT INTO clients
+      isPostgres
+        ? `INSERT INTO clients
+           (user_id, phone, date_of_birth, height_cm, weight_kg, target_weight_kg, fitness_goal, medical_notes, is_demo, demo_updates_enabled)
+           VALUES (?, '+30 690 000 0000', '1992-06-15', 178, 75, 70, 'Fat loss', 'Demo profile for testing', 1, 1)
+           ON CONFLICT (user_id) DO UPDATE SET
+             phone = EXCLUDED.phone, date_of_birth = EXCLUDED.date_of_birth,
+             height_cm = EXCLUDED.height_cm, weight_kg = EXCLUDED.weight_kg,
+             target_weight_kg = EXCLUDED.target_weight_kg, fitness_goal = EXCLUDED.fitness_goal,
+             medical_notes = EXCLUDED.medical_notes, is_demo = 1, demo_updates_enabled = 1`
+        : `INSERT INTO clients
          (user_id, phone, date_of_birth, height_cm, weight_kg, target_weight_kg, fitness_goal, medical_notes, is_demo, demo_updates_enabled)
        VALUES (?, '+30 690 000 0000', '1992-06-15', 178, 75, 70, 'Απώλεια λίπους', 'Demo profile for testing', 1, 1)
        ON DUPLICATE KEY UPDATE
@@ -5313,7 +5450,19 @@ router.post('/demo', authorizeRole(['coach', 'admin']), async (req, res) => {
       [clientId]
     );
     await connection.query(
-      `INSERT INTO onboarding_forms
+      isPostgres
+        ? `INSERT INTO onboarding_forms
+           (client_id, goal, level, available_days, injuries, dietary_restrictions, additional_notes,
+            date_of_birth, age, height_cm, weight_kg, update_day, submitted_at)
+           VALUES (?, 'Fat loss', 'Intermediate', '3-4', 'None', 'None', 'Demo profile for testing',
+                   '1992-06-15', 34, 178, 75, 1, NOW())
+           ON CONFLICT (client_id) DO UPDATE SET
+             goal = EXCLUDED.goal, level = EXCLUDED.level, available_days = EXCLUDED.available_days,
+             injuries = EXCLUDED.injuries, dietary_restrictions = EXCLUDED.dietary_restrictions,
+             additional_notes = EXCLUDED.additional_notes, date_of_birth = EXCLUDED.date_of_birth,
+             age = EXCLUDED.age, height_cm = EXCLUDED.height_cm, weight_kg = EXCLUDED.weight_kg,
+             update_day = EXCLUDED.update_day, submitted_at = NOW()`
+        : `INSERT INTO onboarding_forms
          (client_id, goal, level, available_days, injuries, dietary_restrictions, additional_notes,
           date_of_birth, age, height_cm, weight_kg, update_day, submitted_at)
        VALUES (?, 'Απώλεια λίπους', 'Μέτριος', '3-4', 'Καμία', 'Καμία', 'Demo στοιχεία για δοκιμές.',
@@ -5326,7 +5475,15 @@ router.post('/demo', authorizeRole(['coach', 'admin']), async (req, res) => {
       [clientId]
     );
     await connection.query(
-      `INSERT INTO client_onboarding
+      isPostgres
+        ? `INSERT INTO client_onboarding
+           (client_id, goal, date_of_birth, age, height_cm, update_day, onboarding_completed, completed_at)
+           VALUES (?, 'Fat loss', '1992-06-15', 34, 178, 1, 1, NOW())
+           ON CONFLICT (client_id) DO UPDATE SET
+             goal = EXCLUDED.goal, date_of_birth = EXCLUDED.date_of_birth, age = EXCLUDED.age,
+             height_cm = EXCLUDED.height_cm, update_day = EXCLUDED.update_day,
+             onboarding_completed = 1, completed_at = NOW()`
+        : `INSERT INTO client_onboarding
          (client_id, goal, date_of_birth, age, height_cm, update_day, onboarding_completed, completed_at)
        VALUES (?, 'Απώλεια λίπους', '1992-06-15', 34, 178, 1, 1, NOW())
        ON DUPLICATE KEY UPDATE
@@ -5336,13 +5493,19 @@ router.post('/demo', authorizeRole(['coach', 'admin']), async (req, res) => {
     );
     const coachId = req.user.role === 'coach' ? req.user.id : await getDefaultCoachId(connection);
     if (coachId) await connection.query(
-      'INSERT INTO coach_clients (coach_id, client_id, status) VALUES (?, ?, "active") ON DUPLICATE KEY UPDATE coach_id = VALUES(coach_id), status = "active"',
+      isPostgres
+        ? "INSERT INTO coach_clients (coach_id, client_id, status) VALUES (?, ?, 'active') ON CONFLICT (coach_id, client_id) DO UPDATE SET status = 'active'"
+        : 'INSERT INTO coach_clients (coach_id, client_id, status) VALUES (?, ?, "active") ON DUPLICATE KEY UPDATE coach_id = VALUES(coach_id), status = "active"',
       [coachId, clientId]
     );
     if (coachId) await connection.query(
-      `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, reminder_enabled, next_due_date)
-       VALUES (?, ?, 'weekly', 1, 0, CURDATE())
-       ON DUPLICATE KEY UPDATE coach_id = VALUES(coach_id), day_of_week = 1, reminder_enabled = 0`,
+      isPostgres
+        ? `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, reminder_enabled, next_due_date)
+           VALUES (?, ?, 'weekly', 1, 0, CURRENT_DATE)
+           ON CONFLICT (coach_id, client_id) DO UPDATE SET day_of_week = 1, reminder_enabled = 0, next_due_date = CURRENT_DATE`
+        : `INSERT INTO update_schedule (coach_id, client_id, frequency, day_of_week, reminder_enabled, next_due_date)
+           VALUES (?, ?, 'weekly', 1, 0, CURDATE())
+           ON DUPLICATE KEY UPDATE coach_id = VALUES(coach_id), day_of_week = 1, reminder_enabled = 0`,
       [coachId, clientId]
     );
     await connection.commit();
@@ -5369,7 +5532,7 @@ router.post('/:id/approve-payment', authorizeRoleOrPermission(['coach', 'admin']
     const clientId = Number(req.params.id);
     const paymentId = req.body?.paymentId ? Number(req.body.paymentId) : null;
     const [clients] = await connection.query(
-      'SELECT id, full_name, email FROM users WHERE id = ? AND role = "client" LIMIT 1',
+      "SELECT id, full_name, email FROM users WHERE id = ? AND role = 'client' LIMIT 1",
       [clientId]
     );
 
@@ -5411,25 +5574,31 @@ router.post('/:id/approve-payment', authorizeRoleOrPermission(['coach', 'admin']
          WHERE client_id = ?
            AND id <> ?
            AND status IN ('active', 'expiring_soon')
-           AND start_date <= CURDATE()
-           AND end_date >= CURDATE()
+           AND start_date <= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}
+           AND end_date >= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}
          ORDER BY end_date DESC
          LIMIT 1`,
         [clientId, payments[0].subscription_id]
       );
       const currentEndDate = currentSubscriptions[0]?.end_date || null;
       await connection.query(
-        `UPDATE subscriptions
-         SET start_date = CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END,
-             end_date = DATE_ADD(CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END, INTERVAL ? MONTH),
-             status = 'active'
-         WHERE id = ?`,
+        isPostgres
+          ? `UPDATE subscriptions
+             SET start_date = CASE WHEN ? IS NULL THEN CURRENT_DATE ELSE (?::date + INTERVAL '1 day')::date END,
+                 end_date = (CASE WHEN ? IS NULL THEN CURRENT_DATE ELSE (?::date + INTERVAL '1 day')::date END + (? * INTERVAL '1 month'))::date,
+                 status = 'active'
+             WHERE id = ?`
+          : `UPDATE subscriptions
+             SET start_date = CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END,
+                 end_date = DATE_ADD(CASE WHEN ? IS NULL THEN CURDATE() ELSE DATE_ADD(?, INTERVAL 1 DAY) END, INTERVAL ? MONTH),
+                 status = 'active'
+             WHERE id = ?`,
         [currentEndDate, currentEndDate, currentEndDate, currentEndDate, months, payments[0].subscription_id]
       );
     }
 
     await connection.query(
-      'UPDATE users SET status = "active", approved_at = NOW(), approved_by = ? WHERE id = ?',
+      "UPDATE users SET status = 'active', approved_at = NOW(), approved_by = ? WHERE id = ?",
       [req.user.id, clientId]
     );
 
@@ -5512,7 +5681,7 @@ router.post('/:id/reject-payment', authorizeRoleOrPermission(['coach', 'admin'],
     }
 
     const [clients] = await connection.query(
-      'SELECT id, full_name, email FROM users WHERE id = ? AND role = "client" LIMIT 1',
+      "SELECT id, full_name, email FROM users WHERE id = ? AND role = 'client' LIMIT 1",
       [clientId]
     );
     if (!clients.length) {
@@ -5616,7 +5785,12 @@ async function changeSubscriptionLifecycle(req, res, action) {
 
     if (action === 'pause') {
       if (!['active', 'expiring_soon'].includes(subscription.status)) return res.status(400).json({ message: 'Only an active subscription can be paused.' });
-      const [[remaining]] = await connection.query('SELECT GREATEST(0, DATEDIFF(?, CURDATE())) AS days', [subscription.end_date]);
+      const [[remaining]] = await connection.query(
+        isPostgres
+          ? "SELECT GREATEST(0, (?::date - CURRENT_DATE)) AS days"
+          : 'SELECT GREATEST(0, DATEDIFF(?, CURDATE())) AS days',
+        [subscription.end_date]
+      );
       await connection.query(
         `UPDATE subscriptions
          SET status = 'paused', paused_at = NOW(), paused_remaining_days = ?
@@ -5629,10 +5803,15 @@ async function changeSubscriptionLifecycle(req, res, action) {
       if (subscription.status !== 'paused') return res.status(400).json({ message: 'Only a paused subscription can be resumed.' });
       const days = Math.max(0, Number(subscription.paused_remaining_days || 0));
       await connection.query(
-        `UPDATE subscriptions
-         SET status = 'active', start_date = CURDATE(), end_date = DATE_ADD(CURDATE(), INTERVAL ? DAY),
-             paused_at = NULL, paused_remaining_days = NULL
-         WHERE id = ?`,
+        isPostgres
+          ? `UPDATE subscriptions
+             SET status = 'active', start_date = CURRENT_DATE, end_date = (CURRENT_DATE + (? * INTERVAL '1 day'))::date,
+                 paused_at = NULL, paused_remaining_days = NULL
+             WHERE id = ?`
+          : `UPDATE subscriptions
+             SET status = 'active', start_date = CURDATE(), end_date = DATE_ADD(CURDATE(), INTERVAL ? DAY),
+                 paused_at = NULL, paused_remaining_days = NULL
+             WHERE id = ?`,
         [days, subscription.id]
       );
     }
@@ -5732,13 +5911,13 @@ router.post('/:id/demo-subscription/expire', authorizeRole(['coach', 'admin']), 
 
     const [result] = await connection.query(
       `UPDATE subscriptions
-       SET status = 'expired', end_date = DATE_SUB(CURDATE(), INTERVAL 1 DAY)
+       SET status = 'expired', end_date = ${isPostgres ? "CURRENT_DATE - INTERVAL '1 day'" : 'DATE_SUB(CURDATE(), INTERVAL 1 DAY)'}
        WHERE client_id = ? AND status IN ('active', 'expiring_soon')
-         AND start_date <= CURDATE() AND end_date >= CURDATE()`,
+         AND start_date <= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'} AND end_date >= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}`,
       [clientId]
     );
     await connection.query(
-      'UPDATE users SET status = "expired" WHERE id = ? AND role = "client"',
+      "UPDATE users SET status = 'expired' WHERE id = ? AND role = 'client'",
       [clientId]
     );
     let discordRoleRemoved = false;
@@ -6129,7 +6308,7 @@ router.delete('/:id/permanent', authorizeRole(['admin']), async (req, res) => {
     await ignoreDelete('DELETE FROM workout_logs WHERE client_id = ?', [clientId]);
     await ignoreDelete('DELETE FROM notifications WHERE user_id = ? OR client_id = ?', [clientId, clientId]);
     await ignoreDelete('DELETE FROM clients WHERE user_id = ?', [clientId]);
-    await connection.query('DELETE FROM users WHERE id = ? AND role = "client"', [clientId]);
+    await connection.query("DELETE FROM users WHERE id = ? AND role = 'client'", [clientId]);
 
     await connection.commit();
     connection.release();

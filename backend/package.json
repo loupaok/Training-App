@@ -19,7 +19,9 @@
     "backup:verify": "node scripts/verify-backup.js",
     "db:monthly-reviews": "node scripts/ensure-monthly-review-schema.js",
     "db:migrate:postgres": "node scripts/postgres/migrate-from-mysql.js",
+    "db:update:postgres": "node scripts/postgres/apply-schema-updates.js",
     "db:verify:postgres": "node scripts/postgres/verify-migration.js",
+    "smoke:postgres": "node scripts/postgres/smoke-api.js",
     "test": "node --test"
   },
   "keywords": [
