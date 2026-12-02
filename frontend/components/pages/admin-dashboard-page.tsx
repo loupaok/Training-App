@@ -50,6 +50,11 @@ interface AdminForm {
   permissions: string[];
 }
 
+interface StaffLoginSettings {
+  slug: string;
+  path: string;
+}
+
 const roleOptions = [
   { value: "admin", label: "Admin", description: "Πλήρης πρόσβαση σε όλη την πλατφόρμα." },
   { value: "moderator", label: "Moderator", description: "Βλέπει πελάτες και updates. Παίρνει έξτρα πρόσβαση μόνο όταν τη χρειάζεται." },
@@ -94,6 +99,9 @@ function AdminDashboardContent() {
   const [showTrash, setShowTrash] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
   const [permanentTarget, setPermanentTarget] = useState<TrashedAdminUser | null>(null);
+  const [staffLogin, setStaffLogin] = useState<StaffLoginSettings | null>(null);
+  const [staffLoginSlug, setStaffLoginSlug] = useState("");
+  const [staffLoginSaving, setStaffLoginSaving] = useState(false);
 
   useEffect(() => {
     fetchData();
@@ -103,13 +111,31 @@ function AdminDashboardContent() {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [usersData, statsData] = await Promise.all([api.get<AdminUser[]>("/admin/users"), api.get<AdminStats>("/admin/stats")]);
+      const [usersData, statsData, staffLoginData] = await Promise.all([api.get<AdminUser[]>("/admin/users"), api.get<AdminStats>("/admin/stats"), api.get<StaffLoginSettings>("/settings/staff-login")]);
       setUsers(usersData);
       setStats(statsData);
+      setStaffLogin(staffLoginData);
+      setStaffLoginSlug(staffLoginData.slug);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Δεν φορτώθηκαν οι χρήστες.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const saveStaffLogin = async () => {
+    setError("");
+    setMessage("");
+    setStaffLoginSaving(true);
+    try {
+      const saved = await api.put<StaffLoginSettings>("/settings/staff-login", { slug: staffLoginSlug });
+      setStaffLogin(saved);
+      setStaffLoginSlug(saved.slug);
+      setMessage("Το ιδιωτικό login προσωπικού αποθηκεύτηκε.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Δεν αποθηκεύτηκε το ιδιωτικό login προσωπικού.");
+    } finally {
+      setStaffLoginSaving(false);
     }
   };
 
@@ -270,6 +296,26 @@ function AdminDashboardContent() {
           <StatCard title="Σύνολο Ομάδας" value={stats.totalTeamMembers || 0} />
         </div>
       )}
+
+      <section className="mb-8 rounded-[20px] border border-border bg-card p-5 shadow-none sm:p-6">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+          <div className="max-w-2xl">
+            <p className="text-[11px] font-extrabold tracking-[1px] text-muted-foreground">ΑΣΦΑΛΕΙΑ ΠΡΟΣΩΠΙΚΟΥ</p>
+            <h2 className="mt-1 text-xl font-extrabold">Ιδιωτικό login για την ομάδα</h2>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">Admin, Coach και Moderator συνδέονται μόνο από αυτό το URL. Το κανονικό login πελατών τους απορρίπτει.</p>
+          </div>
+          <div className="flex w-full flex-col gap-2 sm:max-w-xl sm:flex-row">
+            <div className="flex h-11 min-w-0 flex-1 items-center rounded-xl border border-input bg-muted/40 px-3 text-sm font-bold text-muted-foreground">
+              <span className="shrink-0">/staff/</span>
+              <Input aria-label="Ιδιωτικό URL προσωπικού" minLength={3} maxLength={80} placeholder="π.χ. ομάδα-2026" value={staffLoginSlug} onChange={(event) => setStaffLoginSlug(event.target.value)} className="h-auto min-w-0 border-0 bg-transparent p-0 font-mono text-foreground shadow-none focus-visible:ring-0" />
+            </div>
+            <Button type="button" onClick={() => void saveStaffLogin()} disabled={staffLoginSaving || !staffLoginSlug.trim()} className="h-11 rounded-full bg-foreground px-5 font-extrabold text-background hover:bg-foreground/90">
+              {staffLoginSaving ? "Αποθήκευση…" : "Αποθήκευση"}
+            </Button>
+          </div>
+        </div>
+        {staffLogin && <p className="mt-4 text-xs text-muted-foreground">Ιδιωτική διεύθυνση: <span className="font-mono font-bold text-foreground">{staffLogin.path}</span> · Μπορείς να γράψεις δικό σου όνομα ή να επικολλήσεις πλήρες <span className="font-mono">/staff/…</span>. Δεν εμφανίζεται σε μενού ή αναζήτηση.</p>}
+      </section>
 
       <section className="mb-8 rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-200 p-6 dark:border-slate-800">

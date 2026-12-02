@@ -319,14 +319,14 @@ async function fetchScopedMonthlyReviewRows(connection, user) {
   const [rows] = await connection.query(
     `SELECT review.id, review.client_id, review.cycle_no, review.period_start, review.period_end,
             review.status, review.due_at, review.submitted_at, review.reviewed_at, review.coach_reply, review.flags, review.answers,
-            user.full_name AS client_name, user.email AS client_email, user.profile_photo AS client_photo,
+            client_user.full_name AS client_name, client_user.email AS client_email, client_user.profile_photo AS client_photo,
             sub.plan_name AS plan_name, sub.duration_months AS plan_duration_months
-     FROM monthly_reviews review INNER JOIN users user ON user.id = review.client_id
+     FROM monthly_reviews review INNER JOIN users client_user ON client_user.id = review.client_id
      ${coachOnly ? "INNER JOIN coach_clients coach_client ON coach_client.client_id = review.client_id AND coach_client.status = 'active'" : ''}
      LEFT JOIN subscriptions sub ON sub.client_id = review.client_id AND sub.id = (
        SELECT sub2.id FROM subscriptions sub2
        WHERE sub2.client_id = review.client_id AND sub2.status IN ('active', 'expiring_soon')
-         AND sub2.start_date <= CURDATE() AND sub2.end_date >= CURDATE()
+         AND sub2.start_date <= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'} AND sub2.end_date >= ${isPostgres ? 'CURRENT_DATE' : 'CURDATE()'}
        ORDER BY sub2.end_date DESC LIMIT 1
      )
      WHERE review.status IN ('submitted', 'reviewed', 'replied', 'expired')

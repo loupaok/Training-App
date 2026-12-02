@@ -83,6 +83,12 @@ export function postgresQuery(sql, values = []) {
     .replace(/\bIFNULL\s*\(/gi, 'COALESCE(')
     .replace(/\bCURDATE\s*\(\s*\)/gi, 'CURRENT_DATE');
 
+  // PostgreSQL folds unquoted identifiers to lower case. The existing MySQL
+  // routes use camelCase aliases extensively (e.g. `AS imageUrl`), which
+  // would otherwise arrive at the frontend as `imageurl`. Quote camelCase
+  // aliases so the API response keeps its established field names.
+  text = text.replace(/\bAS\s+([A-Za-z_][A-Za-z0-9_]*[A-Z][A-Za-z0-9_]*)\b/g, (_match, alias) => `AS "${alias}"`);
+
   expanded.values.forEach((value, index) => {
     if (!Array.isArray(value)) return;
     const parameter = index + 1;

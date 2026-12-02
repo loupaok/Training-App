@@ -23,9 +23,9 @@ import {
   ClipboardList,
   ClipboardCheck,
   Clock,
-  Menu,
   Target,
   ReceiptText,
+  FileText,
   type LucideIcon,
 } from "lucide-react";
 
@@ -85,9 +85,9 @@ export const coachNavSections: CoachNavSection[] = [
       { key: "monthly-review-questionnaire", label: "Μηνιαία ανασκόπηση", path: "/coach/monthly-review-questionnaire", icon: ClipboardCheck },
       { key: "branding", label: "Branding", path: "/coach/branding", icon: Palette },
       { key: "automations", label: "Emails & Αυτοματισμοί", path: "/coach/automations", icon: Clock },
-      { key: "menu", label: "Μενού", path: "/coach/menu", icon: Menu },
       { key: "points", label: "Πόντοι & Rewards", path: "/coach/points", icon: Target },
       { key: "receipts", label: "Αποδείξεις", path: "/coach/receipts", icon: ReceiptText, adminOnly: true },
+      { key: "legal", label: "Νομικά κείμενα", path: "/coach/legal", icon: FileText, adminOnly: true },
     ],
   },
   {

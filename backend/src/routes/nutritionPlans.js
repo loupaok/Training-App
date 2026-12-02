@@ -1,6 +1,7 @@
 import express from 'express';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authorizeRole } from '../middleware/auth.js';
 import { logActivity } from '../lib/client-activity-log.js';
 import { summarizeNutritionChanges } from '../lib/plan-activity.js';
@@ -25,6 +26,7 @@ async function coachOwnsPlan(connection, coachId, planId) {
 
 
 export async function ensureNutritionPlanBuilderSchema(connection) {
+  if (isPostgres) return;
   // Minimal definition here (also created fully in templates.js's ensureTemplatesSchema) —
   // both are idempotent, needed here only so the template_id LEFT JOIN below never 404s
   // on a table that hasn't been touched by the templates routes yet.
@@ -120,7 +122,11 @@ async function getFullNutritionPlan(connection, clientId) {
   let foods = [];
   if (meals.length) {
     [foods] = await connection.query(
-      'SELECT * FROM nutrition_plan_foods WHERE meal_id IN (?) ORDER BY sort_order, id',
+      `SELECT nutrition_plan_foods.*, foods.image_url AS food_image
+       FROM nutrition_plan_foods
+       LEFT JOIN foods ON foods.id = nutrition_plan_foods.food_id
+       WHERE nutrition_plan_foods.meal_id IN (?)
+       ORDER BY nutrition_plan_foods.sort_order, nutrition_plan_foods.id`,
       [meals.map((meal) => meal.id)]
     );
   }

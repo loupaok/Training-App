@@ -12,7 +12,7 @@ interface AuthContextValue {
   token: string | null;
   loading: boolean;
   authReady: boolean;
-  login: (email: string, password: string, remember?: boolean) => Promise<AuthResult>;
+  login: (email: string, password: string, remember?: boolean, staffPath?: string) => Promise<AuthResult>;
   register: (email: string, password: string, fullName: string) => Promise<AuthResult>;
   logout: () => Promise<void>;
   updateUser: (nextUser: AuthUser) => void;
@@ -94,7 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // On public auth pages, a visitor without a cached session has no reason
     // to call /auth/me or /auth/refresh. This avoids expected 401/400 noise
     // while an existing signed-in browser session still gets refreshed.
-    if ((pathname === "/login" || pathname === "/register") && !token && !user) {
+    if ((pathname === "/login" || pathname === "/register" || pathname.startsWith("/staff/")) && !token && !user) {
       setRefreshingProfile(false);
       return () => {
         ignore = true;
@@ -162,14 +162,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [pathname, storageReady, token, rememberNativeSession]);
 
-  const login = async (email: string, password: string, remember = true): Promise<AuthResult> => {
+  const login = async (email: string, password: string, remember = true, staffPath?: string): Promise<AuthResult> => {
     setLoading(true);
     try {
       const response = await authFetch("/auth/login", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, remember }),
+        body: JSON.stringify({ email, password, remember, ...(staffPath ? { staffPortal: true, staffPath } : {}) }),
       });
 
       const data = await response.json();

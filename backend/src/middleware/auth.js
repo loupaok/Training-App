@@ -111,10 +111,9 @@ export const authenticateToken = isAuthenticated;
 
 export const authorizeRole = (roles) => {
   return (req, res, next) => {
-    const normalizedRoles = roles.flatMap((role) => {
-      if (role === 'coach' || role === 'admin') return ['coach', 'admin'];
-      return [role];
-    });
+    // Admin is allowed anywhere a coach is allowed, but a route that asks
+    // only for `admin` must never grant coaches access.
+    const normalizedRoles = [...new Set(roles.includes('coach') ? [...roles, 'admin'] : roles)];
     if (!req.user || !normalizedRoles.includes(req.user.role)) {
       return res.status(403).json({ message: 'Insufficient permissions' });
     }
@@ -124,7 +123,7 @@ export const authorizeRole = (roles) => {
 
 export const authorizeRoleOrPermission = (roles, permission) => {
   return (req, res, next) => {
-    const normalizedRoles = roles.flatMap((role) => (role === 'coach' || role === 'admin' ? ['coach', 'admin'] : [role]));
+    const normalizedRoles = [...new Set(roles.includes('coach') ? [...roles, 'admin'] : roles)];
     if (!req.user || (!normalizedRoles.includes(req.user.role) && !hasPermission(req.user, permission))) {
       return res.status(403).json({ message: 'Insufficient permissions' });
     }

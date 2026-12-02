@@ -4627,15 +4627,17 @@ router.get('/messages/inbox', authorizeRoleOrPermission(['coach', 'admin'], 'mes
     const [rows] = await connection.query(
       `SELECT u.id AS client_id, u.full_name AS client_name, u.email AS client_email, u.profile_photo,
               MAX(m.created_at) AS last_message_at,
-              SUBSTRING_INDEX(GROUP_CONCAT(m.body ORDER BY m.created_at DESC SEPARATOR '\\n'), '\\n', 1) AS last_message,
+              ${isPostgres ? "(ARRAY_AGG(m.body ORDER BY m.created_at DESC))[1]" : "SUBSTRING_INDEX(GROUP_CONCAT(m.body ORDER BY m.created_at DESC SEPARATOR '\\n'), '\\n', 1)"} AS last_message,
               SUM(CASE WHEN m.sender_role = 'client' AND m.read_at IS NULL THEN 1 ELSE 0 END) AS unread_count
        FROM coach_clients cc
        INNER JOIN users u ON u.id = cc.client_id AND u.role = 'client'
        LEFT JOIN messages m ON m.client_id = u.id
        ${isAssignedCoach ? 'WHERE cc.coach_id = ?' : ''}
        GROUP BY u.id, u.full_name, u.email, u.profile_photo
-       HAVING last_message_at IS NOT NULL
-       ORDER BY unread_count DESC, last_message_at DESC`,
+       HAVING MAX(m.created_at) IS NOT NULL
+       ${isPostgres
+         ? "ORDER BY SUM(CASE WHEN m.sender_role = 'client' AND m.read_at IS NULL THEN 1 ELSE 0 END) DESC, MAX(m.created_at) DESC"
+         : 'ORDER BY unread_count DESC, last_message_at DESC'}`,
       isAssignedCoach ? [req.user.id] : []
     );
     res.json(rows.map((row) => ({ ...row, unread_count: Number(row.unread_count || 0) })));

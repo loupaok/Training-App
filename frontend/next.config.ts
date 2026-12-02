@@ -45,7 +45,10 @@ const nextConfig: NextConfig = {
     ];
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/staff/:path*", headers: [...securityHeaders, { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }] },
+      { source: "/:path*", headers: securityHeaders },
+    ];
   },
 };
 

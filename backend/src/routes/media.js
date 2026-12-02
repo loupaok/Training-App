@@ -178,22 +178,24 @@ async function registerWeeklyUpdatePhotos(connection, clientId) {
 
 async function registerClientIntakePhotos(connection, clientId) {
   await ensureMediaCategories(connection);
-  await connection.query(`
-    CREATE TABLE IF NOT EXISTS client_intake_files (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      client_id INT NOT NULL,
-      file_url VARCHAR(255) NOT NULL,
-      file_type ENUM('photo', 'pdf') NOT NULL,
-      original_name VARCHAR(255),
-      angle ENUM('front', 'side', 'back', 'other') NOT NULL DEFAULT 'other',
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      INDEX idx_client_id (client_id)
-    )
-  `);
-  try {
-    await connection.query("ALTER TABLE client_intake_files ADD COLUMN angle ENUM('front', 'side', 'back', 'other') NOT NULL DEFAULT 'other' AFTER original_name");
-  } catch (error) {
-    if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+  if (!isPostgres) {
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS client_intake_files (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        client_id INT NOT NULL,
+        file_url VARCHAR(255) NOT NULL,
+        file_type ENUM('photo', 'pdf') NOT NULL,
+        original_name VARCHAR(255),
+        angle ENUM('front', 'side', 'back', 'other') NOT NULL DEFAULT 'other',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_client_id (client_id)
+      )
+    `);
+    try {
+      await connection.query("ALTER TABLE client_intake_files ADD COLUMN angle ENUM('front', 'side', 'back', 'other') NOT NULL DEFAULT 'other' AFTER original_name");
+    } catch (error) {
+      if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
   }
   const [photos] = await connection.query(
     `SELECT intake.id, intake.angle, intake.file_url, intake.original_name, intake.created_at, u.full_name, u.email

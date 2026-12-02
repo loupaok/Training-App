@@ -5,6 +5,7 @@ import { isPostgres } from '../database/pool.js';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import { sendMail } from '../lib/mailer.js';
 import { ensureSmtpSettingsSchema, getSmtpSettingsForAdmin, saveSmtpSettings } from '../lib/smtp-settings.js';
+import { getStaffLoginSettings, saveStaffLoginSettings } from '../lib/staff-login-settings.js';
 
 const router = express.Router();
 
@@ -46,6 +47,19 @@ const emailTemplateSeeds = [
   ],
 ];
 
+const legalDocumentSeeds = [
+  [
+    'privacy',
+    'Πολιτική Απορρήτου',
+    `Δεδομένα που επεξεργαζόμαστε\n\nΣυλλέγουμε τα στοιχεία λογαριασμού και επικοινωνίας, στοιχεία σώματος και στόχων, απαντήσεις σε ερωτηματολόγια, πλάνα, ενημερώσεις προόδου, φωτογραφίες ή αρχεία που επιλέγεις να ανεβάσεις, καθώς και στοιχεία πληρωμής ή συνδρομής.\n\nΓιατί τα χρησιμοποιούμε\n\nΤα δεδομένα χρησιμοποιούνται για την παροχή εξατομικευμένων υπηρεσιών coaching, την επικοινωνία με τον coach, την ασφάλεια του λογαριασμού, την υποστήριξη και την εκπλήρωση των νόμιμων υποχρεώσεών μας.\n\nΚοινοποίηση και αποθήκευση\n\nΤα δεδομένα είναι διαθέσιμα μόνο σε εξουσιοδοτημένους συνεργάτες που χρειάζονται πρόσβαση για τη λειτουργία της υπηρεσίας. Δεν πωλούμε προσωπικά δεδομένα.\n\nΔικαιώματά σου\n\nΜπορείς να ζητήσεις πρόσβαση, διόρθωση ή διαγραφή των δεδομένων σου, όπου αυτό επιτρέπεται από τον νόμο.`,
+  ],
+  [
+    'terms',
+    'Όροι Χρήσης',
+    `Χρήση υπηρεσίας\n\nΧρησιμοποίησε την εφαρμογή μόνο με ακριβή στοιχεία και κράτησε τα στοιχεία σύνδεσής σου εμπιστευτικά. Δεν επιτρέπεται μη εξουσιοδοτημένη πρόσβαση ή χρήση που επηρεάζει την ασφάλεια της υπηρεσίας.\n\nΠρογράμματα coaching\n\nΤο περιεχόμενο παρέχεται για coaching και ενημερωτικούς σκοπούς και δεν αντικαθιστά ιατρική διάγνωση ή συμβουλή. Για τραυματισμό, πάθηση ή άλλο ζήτημα υγείας, συμβουλέψου κατάλληλο επαγγελματία υγείας.\n\nΣυνδρομές και λογαριασμός\n\nΗ πρόσβαση στα προγράμματα εξαρτάται από την κατάσταση της συνδρομής και τις διαδικασίες έγκρισης που εφαρμόζει ο coach.`,
+  ],
+];
+
 const defaultMenuItems = [
   'dashboard',
   'clients',
@@ -69,8 +83,8 @@ const allowedMenuItems = [...new Set([
 ])];
 
 export async function ensureSettingsSchema(connection) {
-  if (isPostgres) return;
-  await connection.query(`
+  if (!isPostgres) {
+    await connection.query(`
     CREATE TABLE IF NOT EXISTS cron_settings (
       id INT AUTO_INCREMENT PRIMARY KEY,
       job_key VARCHAR(50) UNIQUE NOT NULL,
@@ -82,9 +96,9 @@ export async function ensureSettingsSchema(connection) {
       last_run TIMESTAMP NULL,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     )
-  `);
+    `);
 
-  await connection.query(`
+    await connection.query(`
     CREATE TABLE IF NOT EXISTS email_templates (
       id INT AUTO_INCREMENT PRIMARY KEY,
       template_key VARCHAR(50) UNIQUE NOT NULL,
@@ -94,9 +108,9 @@ export async function ensureSettingsSchema(connection) {
       variables JSON,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     )
-  `);
+    `);
 
-  await connection.query(`
+    await connection.query(`
     CREATE TABLE IF NOT EXISTS menu_settings (
       id INT AUTO_INCREMENT PRIMARY KEY,
       user_id INT NOT NULL UNIQUE,
@@ -104,20 +118,39 @@ export async function ensureSettingsSchema(connection) {
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       FOREIGN KEY (user_id) REFERENCES users(id)
     )
-  `);
+    `);
 
-  await connection.query(
+    await connection.query(
     `INSERT IGNORE INTO cron_settings (job_key, job_name, description, hour, minute)
      VALUES ?
      ON DUPLICATE KEY UPDATE
        job_name = VALUES(job_name),
        description = VALUES(description)`,
     [cronSeeds]
-  );
-  await connection.query(
+    );
+    await connection.query(
     `INSERT IGNORE INTO email_templates (template_key, template_name, subject, body, variables)
      VALUES ?`,
     [emailTemplateSeeds]
+    );
+  }
+
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS legal_documents (
+      document_key VARCHAR(30) PRIMARY KEY,
+      title VARCHAR(200) NOT NULL,
+      content TEXT NOT NULL,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_by INT NULL
+    )
+  `);
+  await connection.query(
+    isPostgres
+      ? `INSERT INTO legal_documents (document_key, title, content)
+         VALUES (?, ?, ?), (?, ?, ?)
+         ON CONFLICT (document_key) DO NOTHING`
+      : `INSERT IGNORE INTO legal_documents (document_key, title, content) VALUES ?`,
+    isPostgres ? legalDocumentSeeds.flat() : [legalDocumentSeeds]
   );
 }
 
@@ -151,6 +184,43 @@ function normalizeEmailTemplate(row) {
     variables: normalizeVariables(row.variables),
     updatedAt: row.updated_at,
   };
+}
+
+function normalizeLegalDocument(row) {
+  return {
+    key: row.document_key,
+    title: row.title,
+    content: sanitizeLegalContent(row.content),
+    updatedAt: row.updated_at,
+  };
+}
+
+function escapeLegalText(value) {
+  return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function sanitizeLegalContent(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (!/<[a-z][\s\S]*>/i.test(raw)) {
+    return raw.split(/\n{2,}/).map((paragraph) => `<p>${escapeLegalText(paragraph).replace(/\n/g, '<br>')}</p>`).join('');
+  }
+  const allowed = new Set(['p', 'h2', 'h3', 'strong', 'b', 'em', 'i', 'ul', 'ol', 'li', 'br', 'a']);
+  return raw
+    .replace(/<!--[\s\S]*?-->|<\s*\/?\s*(script|style)[^>]*>/gi, '')
+    .replace(/<\s*(\/?)\s*([a-z0-9]+)([^>]*)>/gi, (_match, closing, tag, attributes) => {
+      const name = String(tag).toLowerCase();
+      if (!allowed.has(name)) return '';
+      if (closing) return `</${name}>`;
+      if (name !== 'a') return `<${name}>`;
+      const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(attributes)?.[1] || '';
+      if (!/^(https?:|mailto:)/i.test(href)) return '<a>';
+      return `<a href="${escapeLegalText(href)}" target="_blank" rel="noopener noreferrer">`;
+    });
+}
+
+function isLegalKey(key) {
+  return key === 'privacy' || key === 'terms';
 }
 
 function renderTestTemplate(value) {
@@ -188,7 +258,81 @@ function parseMenuItems(value) {
   }
 }
 
+router.get('/legal/:key', async (req, res) => {
+  if (!isLegalKey(req.params.key)) return res.status(404).json({ message: 'Legal document not found' });
+  const connection = await pool.getConnection();
+  try {
+    await ensureSettingsSchema(connection);
+    const [rows] = await connection.query(
+      'SELECT document_key, title, content, updated_at FROM legal_documents WHERE document_key = ? LIMIT 1',
+      [req.params.key]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Legal document not found' });
+    res.json(normalizeLegalDocument(rows[0]));
+  } catch (error) {
+    console.error('Legal document load failed:', error);
+    res.status(500).json({ message: 'Could not load legal document.' });
+  } finally {
+    connection.release();
+  }
+});
+
 router.use(authenticateToken, authorizeRole(['coach', 'admin']));
+
+router.get('/staff-login', authorizeRole(['admin']), async (req, res) => {
+  const connection = await pool.getConnection();
+  try {
+    res.json(await getStaffLoginSettings(connection));
+  } catch (error) {
+    console.error('Staff login settings load failed:', error);
+    res.status(500).json({ message: 'Δεν φορτώθηκαν οι ρυθμίσεις login προσωπικού.' });
+  } finally {
+    connection.release();
+  }
+});
+
+router.put('/staff-login', authorizeRole(['admin']), async (req, res) => {
+  const connection = await pool.getConnection();
+  try {
+    res.json(await saveStaffLoginSettings(connection, req.body.slug, req.user.id));
+  } catch (error) {
+    if (error.code === 'INVALID_STAFF_LOGIN_SLUG') return res.status(400).json({ message: error.message });
+    console.error('Staff login settings save failed:', error);
+    res.status(500).json({ message: 'Δεν αποθηκεύτηκαν οι ρυθμίσεις login προσωπικού.' });
+  } finally {
+    connection.release();
+  }
+});
+
+router.put('/legal/:key', [
+  body('title').trim().notEmpty().isLength({ max: 200 }),
+  body('content').isString().trim().notEmpty().isLength({ max: 50000 }),
+], async (req, res) => {
+  if (!isLegalKey(req.params.key)) return res.status(404).json({ message: 'Legal document not found' });
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  const connection = await pool.getConnection();
+  try {
+    await ensureSettingsSchema(connection);
+    await connection.query(
+      `UPDATE legal_documents
+       SET title = ?, content = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ?
+       WHERE document_key = ?`,
+      [req.body.title.trim(), sanitizeLegalContent(req.body.content), req.user.id, req.params.key]
+    );
+    const [rows] = await connection.query(
+      'SELECT document_key, title, content, updated_at FROM legal_documents WHERE document_key = ? LIMIT 1',
+      [req.params.key]
+    );
+    res.json(normalizeLegalDocument(rows[0]));
+  } catch (error) {
+    console.error('Legal document save failed:', error);
+    res.status(500).json({ message: 'Could not save legal document.' });
+  } finally {
+    connection.release();
+  }
+});
 
 router.get('/menu', async (req, res) => {
   const connection = await pool.getConnection();

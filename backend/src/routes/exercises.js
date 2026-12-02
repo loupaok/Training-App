@@ -4,6 +4,7 @@ import multer from 'multer';
 import path from 'path';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authorizeRole } from '../middleware/auth.js';
 import { ensureMediaCategories } from './media.js';
 
@@ -28,6 +29,7 @@ const upload = multer({
 });
 
 async function ensureMediaArchiveTable(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS media_folders (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -59,6 +61,7 @@ async function ensureMediaArchiveTable(connection) {
 }
 
 async function ensureExerciseImagesTable(connection) {
+  if (isPostgres) return;
   const [mistakesColumn] = await connection.query(
     `SELECT COLUMN_NAME FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'exercises' AND COLUMN_NAME = 'common_mistakes'`

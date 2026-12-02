@@ -13,6 +13,13 @@ test('postgres adapter converts mysql identifier quotes to PostgreSQL identifier
   assert.equal(postgresPlaceholders('SELECT `full_name` FROM `users` WHERE `id` = ?'), 'SELECT "full_name" FROM "users" WHERE "id" = $1');
 });
 
+test('postgres adapter preserves camelCase result aliases', () => {
+  assert.equal(
+    postgresQuery('SELECT image_url AS imageUrl, folder_id AS folderId FROM media_assets').text,
+    'SELECT image_url AS "imageUrl", folder_id AS "folderId" FROM media_assets',
+  );
+});
+
 test('postgres adapter maps an array IN placeholder to PostgreSQL ANY', () => {
   assert.equal(
     postgresQuery('SELECT * FROM users WHERE id IN (?) AND role = ?', [[4, 9], 'client']).text,

@@ -12,6 +12,7 @@ import { authenticateToken } from '../middleware/auth.js';
 import { optimizeUploadedImage } from '../utils/image-optimization.js';
 import { sendMail, getEmailTemplate } from '../lib/mailer.js';
 import { passwordResetEmail } from '../lib/email-templates.js';
+import { getStaffLoginSettings, normalizeStaffLoginSlug } from '../lib/staff-login-settings.js';
 
 const router = express.Router();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -341,7 +342,9 @@ router.post('/register', [
 router.post('/login', [
   body('email').isEmail(),
   body('password').notEmpty(),
-  body('remember').optional().isBoolean()
+  body('remember').optional().isBoolean(),
+  body('staffPortal').optional().isBoolean(),
+  body('staffPath').optional().isString().isLength({ max: 160 })
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -374,6 +377,19 @@ router.post('/login', [
     if (!validPassword) {
       connection.release();
       return res.status(401).json({ message: 'Invalid credentials' });
+    }
+
+    const isStaff = ['admin', 'coach', 'moderator'].includes(user.role);
+    const submittedStaffSlug = normalizeStaffLoginSlug(req.body.staffPath);
+    if (isStaff) {
+      const staffLogin = await getStaffLoginSettings(connection);
+      if (!req.body.staffPortal || submittedStaffSlug !== staffLogin.slug) {
+        connection.release();
+        return res.status(403).json({ message: 'Για την ομάδα χρησιμοποιήστε το ιδιωτικό login προσωπικού.' });
+      }
+    } else if (req.body.staffPortal) {
+      connection.release();
+      return res.status(403).json({ message: 'Αυτό το login προορίζεται μόνο για την ομάδα SP Team.' });
     }
 
     const accessToken = generateAccessToken(user);

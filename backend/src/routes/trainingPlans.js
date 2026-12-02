@@ -1,6 +1,7 @@
 import express from 'express';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authorizeRole } from '../middleware/auth.js';
 import { logActivity } from '../lib/client-activity-log.js';
 import { summarizeTrainingChanges } from '../lib/plan-activity.js';
@@ -25,6 +26,7 @@ async function coachOwnsPlan(connection, coachId, planId) {
 
 
 export async function ensureTrainingPlanBuilderSchema(connection) {
+  if (isPostgres) return;
   // Minimal definition here (also created fully in templates.js's ensureTemplatesSchema) —
   // both are idempotent, needed here only so the template_id LEFT JOIN below never 404s
   // on a table that hasn't been touched by the templates routes yet.
@@ -95,6 +97,7 @@ export async function ensureTrainingPlanBuilderSchema(connection) {
 }
 
 async function ensureExerciseImagesTable(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS exercise_images (
       id INT AUTO_INCREMENT PRIMARY KEY,

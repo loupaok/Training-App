@@ -22,6 +22,7 @@
     "db:update:postgres": "node scripts/postgres/apply-schema-updates.js",
     "db:verify:postgres": "node scripts/postgres/verify-migration.js",
     "smoke:postgres": "node scripts/postgres/smoke-api.js",
+    "smoke:writes:postgres": "node scripts/postgres/smoke-writes.js",
     "test": "node --test"
   },
   "keywords": [

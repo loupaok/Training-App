@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { AppCopyright } from "@/components/shared/app-copyright";
 import { useAuth } from "@/lib/auth/auth-context";
 import { useBranding } from "@/contexts/BrandingContext";
 import { resolveMediaUrl } from "@/lib/media";
@@ -16,7 +17,7 @@ import { greekCaps } from "@/lib/utils";
 
 const contactEmail = process.env.NEXT_PUBLIC_LEGAL_CONTACT_EMAIL || "support@example.com";
 
-export default function LoginPage() {
+export function LoginScreen({ staffPath }: { staffPath?: string }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -44,7 +45,7 @@ export default function LoginPage() {
     event.preventDefault();
     setError("");
 
-    const result = await login(email, password, remember);
+    const result = await login(email, password, remember, staffPath);
     if (result.success) {
       router.push(result.redirectTo || "/");
     } else {
@@ -85,8 +86,8 @@ export default function LoginPage() {
             </div>
 
             <div className="flex flex-col gap-[6px] [&>h1]:italic [&>h1]:uppercase [&>h1]:!text-white [&>p]:hidden lg:[&>h1]:not-italic lg:[&>h1]:normal-case lg:[&>h1]:!text-slate-900 lg:[&>p]:block">
-              <h1 style={{ fontSize: "40px", fontWeight: 800, letterSpacing: "-1px", lineHeight: 1.05, margin: 0 }} className="text-slate-900">Καλώς ήρθες πίσω</h1>
-              <p style={{ fontSize: "15px", lineHeight: 1.5, color: "#555555", margin: 0 }}>Συνδέσου για να συνεχίσεις το πρόγραμμά σου.</p>
+              <h1 style={{ fontSize: "40px", fontWeight: 800, letterSpacing: "-1px", lineHeight: 1.05, margin: 0 }} className="text-slate-900">{staffPath ? "Σύνδεση προσωπικού" : "Καλώς ήρθες πίσω"}</h1>
+              <p style={{ fontSize: "15px", lineHeight: 1.5, color: "#555555", margin: 0 }}>{staffPath ? "Ιδιωτική πρόσβαση για Admin, Coach και Moderator." : "Συνδέσου για να συνεχίσεις το πρόγραμμά σου."}</p>
             </div>
 
             {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
@@ -144,7 +145,7 @@ export default function LoginPage() {
                 <span className="h-px flex-grow" style={{ background: "#ececea" }} />ή<span className="h-px flex-grow" style={{ background: "#ececea" }} />
               </div>
 
-              <div className="hidden items-center justify-between gap-3 rounded-[14px] p-4 lg:flex" style={{ backgroundColor: "#f6f6f3" }}>
+              {!staffPath && <div className="hidden items-center justify-between gap-3 rounded-[14px] p-4 lg:flex" style={{ backgroundColor: "#f6f6f3" }}>
                 <div className="flex flex-col gap-0.5">
                   <span style={{ fontSize: "14px", fontWeight: 700 }}>Νέος στο SP Team;</span>
                   <span style={{ fontSize: "12px", color: "#6a6a6a" }}>Κλείσε δωρεάν κλήση γνωριμίας</span>
@@ -152,9 +153,9 @@ export default function LoginPage() {
                 <Button asChild variant="lime" style={{ height: "38px", borderRadius: "999px", fontSize: "13px" }} className="shrink-0 px-4 font-extrabold">
                   <Link href="/register">Ξεκίνα εδώ</Link>
                 </Button>
-              </div>
+              </div>}
             </form>
-            <p className="text-center text-sm text-[#9a9a9a] lg:hidden">Δεν έχεις λογαριασμό; <Link href="/register" className="font-extrabold text-white underline decoration-[#b0f90c] decoration-2 underline-offset-4">Ξεκίνα εδώ</Link></p>
+            {!staffPath && <p className="text-center text-sm text-[#9a9a9a] lg:hidden">Δεν έχεις λογαριασμό; <Link href="/register" className="font-extrabold text-white underline decoration-[#b0f90c] decoration-2 underline-offset-4">Ξεκίνα εδώ</Link></p>}
             <nav className="flex items-center justify-center gap-4 text-[11px] text-[#6a6a6a] lg:hidden">
               <Link href="/terms" className="hover:text-white">Όροι</Link>
               <Link href="/privacy" className="hover:text-white">Απόρρητο</Link>
@@ -164,7 +165,7 @@ export default function LoginPage() {
         </div>
 
         <footer className="hidden flex-wrap items-center justify-between gap-3 pt-6 lg:flex" style={{ fontSize: "12px", color: "#8a8a8a" }}>
-          <p>© {new Date().getFullYear()} SP Team</p>
+          <AppCopyright />
           <nav className="flex items-center gap-[18px]">
             <Link href="/terms" className="hover:underline">Όροι χρήσης</Link>
             <Link href="/privacy" className="hover:underline">Απόρρητο</Link>
@@ -198,4 +199,8 @@ export default function LoginPage() {
       </div>
     </main>
   );
+}
+
+export default function LoginPage() {
+  return <LoginScreen />;
 }
