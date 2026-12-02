@@ -72,6 +72,7 @@ export async function generateReceiptPdf(receipt) {
     business.name || business.tradeName,
     business.address,
     business.vatNumber ? `ΑΦΜ ${business.vatNumber}` : null,
+    business.taxOffice ? `ΔΟΥ ${business.taxOffice}` : null,
     business.contactEmail,
     business.phone,
   ].filter(Boolean).join('\n'), y);
