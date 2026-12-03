@@ -39,6 +39,8 @@ import clientNutritionCycleRoutes from './routes/client-nutrition-cycle.js';
 import discordSettingsRoutes from './routes/discord-settings.js';
 import receiptRoutes from './routes/receipts.js';
 import couponRoutes from './routes/coupons.js';
+import offerRoutes from './routes/offers.js';
+import marketingRoutes from './routes/marketing.js';
 import { authenticateToken, isClient, isCoach } from './middleware/auth.js';
 import { ensureAuthSchema } from './routes/auth.js';
 import { ensureClientActivityLogSchema } from './lib/client-activity-log.js';
@@ -271,6 +273,8 @@ app.use('/api/cycles', cycleRoutes);
 app.use('/api/discord-settings', discordSettingsRoutes);
 app.use('/api/receipts', receiptRoutes);
 app.use('/api/coupons', couponRoutes);
+app.use('/api/offers', offerRoutes);
+app.use('/api/marketing', marketingRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

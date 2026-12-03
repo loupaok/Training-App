@@ -27,6 +27,7 @@ import {
   ReceiptText,
   Ticket,
   FileText,
+  Megaphone,
   type LucideIcon,
 } from "lucide-react";
 
@@ -72,6 +73,7 @@ export const coachNavSections: CoachNavSection[] = [
   { key: "foods", label: "Τρόφιμα & Συμπληρώματα", path: "/coach/foods", icon: Apple, coachOrAdminOnly: true },
   { key: "exercise-media", label: "Media", path: "/coach/media", icon: Images, coachOrAdminOnly: true },
   { key: "analytics", label: "Analytics", path: "/analytics", icon: BarChart3 },
+  { key: "marketing", label: "Marketing", path: "/coach/marketing", icon: Megaphone, coachOrAdminOnly: true },
   { key: "notifications", label: "Ειδοποιήσεις", path: "/notifications", icon: Bell, spacerBefore: true },
   {
     key: "settings",
