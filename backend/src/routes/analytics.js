@@ -112,6 +112,14 @@ function packageColor(label, index) {
   return PACKAGE_COLORS[label] || FALLBACK_PALETTE[index % FALLBACK_PALETTE.length];
 }
 
+// "Xμ" tenure shown next to a client's plan (attention/expirations cards):
+// 1-indexed month of the subscription the client is currently in.
+function monthsElapsedSince(startDate, today) {
+  if (!startDate) return null;
+  const days = Math.max(0, Math.round((today.getTime() - new Date(startDate).getTime()) / MS_DAY));
+  return Math.floor(days / 30) + 1;
+}
+
 function methodBucket(method) {
   const m = String(method || '').toLowerCase();
   if (m.includes('stripe') || m.includes('card')) return 'Κάρτα (Stripe)';
@@ -394,19 +402,22 @@ router.get('/', async (req, res) => {
       amount: pendingBankCash.reduce((t, p) => t + Number(p.amount), 0),
     };
 
-    // --- Funnel (clients registered in period) --------------------------
+    // --- Funnel (clients registered in the trailing 3 months — always this
+    // fixed window, independent of the selected KPI period: conversion to
+    // renewal needs more runway than a 7-day view to mean anything) --------
     const clientIdsScope = await coachScopedClientIds(connection, coachId);
     const scopeClause = inClause(clientIdsScope);
+    const funnelWindowStart = addDays(todayUTC(), -89);
     const [registered] = await connection.query(
       `SELECT id FROM users WHERE role = 'client' AND created_at >= ? AND created_at < ? ${scopeClause.sql.replace('client_id', 'id')}`,
-      [from, addDays(to, 1), ...scopeClause.params]
+      [funnelWindowStart, addDays(todayUTC(), 1), ...scopeClause.params]
     );
     const registeredIds = registered.map((r) => r.id);
     let funnel = [
       { key: 'registered', label: 'Εγγραφές', count: registeredIds.length },
       { key: 'paid', label: 'Πλήρωσαν', count: 0 },
       { key: 'firstUpdate', label: '1ο update', count: 0 },
-      { key: 'firstMonthDone', label: '1ος μήνας ολοκληρώθηκε', count: 0 },
+      { key: 'firstMonthDone', label: '1ος μήνας ολοκλ.', count: 0 },
       { key: 'renewed', label: 'Ανανέωσαν', count: 0 },
     ];
     if (registeredIds.length > 0) {
@@ -427,7 +438,7 @@ router.get('/', async (req, res) => {
         { key: 'registered', label: 'Εγγραφές', count: registeredIds.length },
         { key: 'paid', label: 'Πλήρωσαν', count: Number(paidRow.count) || 0 },
         { key: 'firstUpdate', label: '1ο update', count: Number(updateRow.count) || 0 },
-        { key: 'firstMonthDone', label: '1ος μήνας ολοκληρώθηκε', count: Number(monthRow.count) || 0 },
+        { key: 'firstMonthDone', label: '1ος μήνας ολοκλ.', count: Number(monthRow.count) || 0 },
         { key: 'renewed', label: 'Ανανέωσαν', count: renewedCounts.length },
       ];
     }
@@ -544,9 +555,9 @@ router.get('/attention', async (req, res) => {
     const today = todayUTC();
     const fourWeeksAgo = addDays(today, -28);
 
-    const [lowScoreOrNoReview] = await connection.query(
+    const [candidates] = await connection.query(
       `SELECT u.id, u.full_name, u.profile_photo,
-              sub.plan_name,
+              sub.plan_name, sub.start_date,
               (SELECT COUNT(*) FROM weekly_updates wu WHERE wu.client_id = u.id AND wu.status = 'submitted' AND wu.week_start >= ?) AS submitted_count,
               (SELECT AVG(wu2.score) FROM weekly_updates wu2 WHERE wu2.client_id = u.id AND wu2.status = 'submitted' AND wu2.week_start >= ?) AS avg_score,
               (SELECT COUNT(*) FROM monthly_reviews mr WHERE mr.client_id = u.id AND mr.status = 'open') AS open_reviews
@@ -556,28 +567,62 @@ router.get('/attention', async (req, res) => {
       [fmt(fourWeeksAgo), fmt(fourWeeksAgo), ...scope.params]
     );
 
+    // Amber: score dropping 3 consecutive weeks (trend computed in JS over
+    // the last 8 weeks of submitted scores per client).
+    const eightWeeksAgo = addDays(today, -56);
+    const [recentScores] = await connection.query(
+      `SELECT client_id, week_start, score FROM weekly_updates
+       WHERE status = 'submitted' AND week_start >= ? AND score IS NOT NULL ${scope.sql}`,
+      [fmt(eightWeeksAgo), ...scope.params]
+    );
+    const scoresByClient = new Map();
+    recentScores.forEach((r) => {
+      const arr = scoresByClient.get(r.client_id) || [];
+      arr.push({ week: r.week_start, score: Number(r.score) });
+      scoresByClient.set(r.client_id, arr);
+    });
+    const decliningClientIds = new Set();
+    scoresByClient.forEach((arr, clientId) => {
+      arr.sort((a, b) => new Date(a.week).getTime() - new Date(b.week).getTime());
+      const last3 = arr.slice(-3);
+      if (last3.length === 3 && last3[0].score > last3[1].score && last3[1].score > last3[2].score) {
+        decliningClientIds.add(clientId);
+      }
+    });
+
     const expectedUpdates = 4;
     const items = [];
-    lowScoreOrNoReview.forEach((row) => {
+    candidates.forEach((row) => {
       const missed = Math.max(0, expectedUpdates - Number(row.submitted_count || 0));
       const score = row.avg_score != null ? Math.round(Number(row.avg_score)) : null;
-      if (missed >= 2) {
-        items.push({ clientId: row.id, name: row.full_name, photo: row.profile_photo, plan: row.plan_name, level: 'red', reason: `${missed} χαμένα updates`, action: 'message' });
-      } else if (score != null && score < 60) {
-        items.push({ clientId: row.id, name: row.full_name, photo: row.profile_photo, plan: row.plan_name, level: 'red', reason: `σκορ ${score}`, action: 'message' });
-      } else if (Number(row.open_reviews) > 0) {
-        items.push({ clientId: row.id, name: row.full_name, photo: row.profile_photo, plan: row.plan_name, level: 'red', reason: 'χωρίς ανασκόπηση', action: 'reminder' });
+      const months = monthsElapsedSince(row.start_date, today);
+      const base = { clientId: row.id, name: row.full_name, photo: row.profile_photo, plan: row.plan_name, months };
+
+      const redReasons = [];
+      if (missed >= 2) redReasons.push(`${missed} χαμένα updates`);
+      if (score != null && score < 60) redReasons.push(`σκορ ${score}`);
+      if (Number(row.open_reviews) > 0) redReasons.push('χωρίς ανασκόπηση');
+      if (redReasons.length > 0) {
+        const action = (missed >= 2 || (score != null && score < 60)) ? 'message' : 'reminder';
+        items.push({ ...base, level: 'red', reason: redReasons.join(' · '), action });
+      } else if (decliningClientIds.has(row.id)) {
+        items.push({ ...base, level: 'amber', reason: 'σκορ πέφτει 3 εβδομάδες', action: 'message' });
       }
     });
 
     const [expiringSoon] = await connection.query(
-      `SELECT sub.client_id, u.full_name, u.profile_photo, sub.plan_name, sub.end_date
+      `SELECT sub.client_id, u.full_name, u.profile_photo, sub.plan_name, sub.start_date, sub.end_date
        FROM subscriptions sub JOIN users u ON u.id = sub.client_id
        WHERE sub.status IN ('active', 'expiring_soon') AND sub.end_date BETWEEN ? AND ? ${scope.sql.replace('client_id', 'sub.client_id')}`,
       [fmt(today), fmt(addDays(today, 7)), ...scope.params]
     );
     expiringSoon.forEach((row) => {
-      items.push({ clientId: row.client_id, name: row.full_name, photo: row.profile_photo, plan: row.plan_name, level: 'amber', reason: 'λήγει χωρίς ανανέωση', action: 'renew' });
+      const daysUntil = Math.max(0, Math.round((new Date(row.end_date).getTime() - today.getTime()) / MS_DAY));
+      items.push({
+        clientId: row.client_id, name: row.full_name, photo: row.profile_photo, plan: row.plan_name,
+        months: monthsElapsedSince(row.start_date, today),
+        level: 'amber', reason: `λήγει σε ${daysUntil} ημέρες`, action: 'renew',
+      });
     });
 
     res.json({ items: items.slice(0, 50) });
@@ -601,7 +646,7 @@ router.get('/expirations', async (req, res) => {
     const days = Number(req.query.days) > 0 ? Number(req.query.days) : 14;
     const today = todayUTC();
     const [rows] = await connection.query(
-      `SELECT sub.client_id, u.full_name, sub.plan_name, sub.end_date, sub.price,
+      `SELECT sub.client_id, u.full_name, sub.plan_name, sub.start_date, sub.end_date, sub.price,
               (SELECT COUNT(*) FROM subscriptions next_sub
                WHERE next_sub.client_id = sub.client_id AND next_sub.id <> sub.id
                  AND next_sub.start_date >= sub.end_date) AS has_next_period
@@ -614,6 +659,7 @@ router.get('/expirations', async (req, res) => {
       const daysUntil = Math.round((new Date(row.end_date).getTime() - today.getTime()) / MS_DAY);
       return {
         clientId: row.client_id, name: row.full_name, plan: row.plan_name,
+        months: monthsElapsedSince(row.start_date, today),
         daysUntil, amount: Number(row.price) || 0,
         hasNextPayment: Number(row.has_next_period) > 0,
       };

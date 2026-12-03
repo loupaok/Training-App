@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Search, X, Mail, Ban, Trash2, Undo2, ChevronRight, Users, UserRoundCheck, Clock3, CircleDollarSign, ClipboardCheck, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -169,6 +170,7 @@ function mapApiClient(row: ClientApiRow): MappedClient {
 
 function ClientsContent() {
   const { user, logout } = useAuth();
+  const searchParams = useSearchParams();
   const [clientRows, setClientRows] = useState<MappedClient[]>([]);
   const [trashedClients, setTrashedClients] = useState<TrashedClient[]>([]);
   const [loadingClients, setLoadingClients] = useState(false);
@@ -190,6 +192,16 @@ function ClientsContent() {
   const [bulkMessageText, setBulkMessageText] = useState("");
   const [bulkSending, setBulkSending] = useState(false);
   const [bulkTrashDeleteOpen, setBulkTrashDeleteOpen] = useState(false);
+
+  // Deep-link support: e.g. the Analytics page's pending-payments banner
+  // links here with ?status=pending.
+  useEffect(() => {
+    const status = searchParams.get("status");
+    if (status && ["active", "expiring", "pending", "inactive"].includes(status)) {
+      setStatusFilter(status);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Debounce search input by 300ms before it drives filtering.
   useEffect(() => {
