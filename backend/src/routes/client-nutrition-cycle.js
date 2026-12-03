@@ -16,7 +16,7 @@ router.get('/cycle', async (req, res) => {
               cp.estrogen_control, cp.organ_support, cp.client_notes
        FROM cycle_protocols cp
        INNER JOIN nutrition_plans np ON np.id = cp.nutrition_plan_id
-       WHERE cp.client_id = ? AND cp.is_active = TRUE
+       WHERE cp.client_id = ? AND cp.is_active = 1
        ORDER BY np.updated_at DESC, cp.updated_at DESC
        LIMIT 1`,
       [req.user.id],

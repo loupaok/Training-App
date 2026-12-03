@@ -2772,6 +2772,7 @@ function calculateBmi(heightCm, weightKg) {
 // the existing standard_key mechanism (already used for update_day) so the
 // health banner can look them up reliably.
 async function ensureProfileQuestionnaireCategories(connection) {
+  if (isPostgres) return;
   try {
     await connection.query("ALTER TABLE questionnaire_questions ADD COLUMN category ENUM('training', 'nutrition', 'health') NULL");
   } catch (error) {
@@ -2810,7 +2811,7 @@ export async function getClientHealthFlags(connection, clientId) {
     `SELECT qq.standard_key, qa.answer
      FROM questionnaire_questions qq
      LEFT JOIN questionnaire_answers qa ON qa.question_id = qq.id AND qa.client_id = ?
-     WHERE qq.is_active = TRUE AND qq.standard_key IN ('health_injury', 'health_medication', 'health_allergy')`,
+     WHERE qq.is_active = 1 AND qq.standard_key IN ('health_injury', 'health_medication', 'health_allergy')`,
     [clientId]
   );
   const byKey = Object.fromEntries(questionRows.map((row) => [row.standard_key, row.answer]));
@@ -2961,7 +2962,7 @@ export async function getClientProfile(clientIdInput, options = {}) {
       `SELECT qq.id AS question_id, qq.question, qq.type, qq.options, qq.category, qq.standard_key, qa.answer
        FROM questionnaire_questions qq
        LEFT JOIN questionnaire_answers qa ON qa.question_id = qq.id AND qa.client_id = ?
-       WHERE qq.is_active = TRUE
+       WHERE qq.is_active = 1
        ORDER BY qq.sort_order ASC, qq.id ASC`,
       [clientId]
     );
@@ -3140,7 +3141,7 @@ router.get('/:id/questionnaire-answers', authorizeRole(['coach', 'admin', 'moder
       `SELECT qq.id AS question_id, qq.question, qq.type, qq.options, qq.sort_order, qq.placeholder, qa.answer
        FROM questionnaire_questions qq
        LEFT JOIN questionnaire_answers qa ON qa.question_id = qq.id AND qa.client_id = ?
-       WHERE qq.is_active = TRUE
+       WHERE qq.is_active = 1
        ORDER BY qq.sort_order ASC, qq.id ASC`,
       [req.params.id]
     );
@@ -3585,10 +3586,12 @@ router.get('/:id/weekly-updates', authorizeRole(['coach', 'admin', 'moderator'])
         update.photoDetails = photosByUpdateId.get(update.id) || [];
         update.photos = update.photoDetails.map((photo) => photo.url);
       }
-      try {
-        await connection.query("ALTER TABLE client_intake_files ADD COLUMN angle ENUM('front', 'side', 'back', 'other') NOT NULL DEFAULT 'other' AFTER original_name");
-      } catch (error) {
-        if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+      if (!isPostgres) {
+        try {
+          await connection.query("ALTER TABLE client_intake_files ADD COLUMN angle ENUM('front', 'side', 'back', 'other') NOT NULL DEFAULT 'other' AFTER original_name");
+        } catch (error) {
+          if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+        }
       }
       const [intakePhotos] = await connection.query(
         `SELECT file_url, angle, created_at FROM client_intake_files
@@ -3723,6 +3726,7 @@ router.get('/:id/workouts', authorizeRole(['coach', 'admin', 'moderator']), asyn
 });
 
 export async function ensureSupplementsSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS client_supplements (
       id INT AUTO_INCREMENT PRIMARY KEY,

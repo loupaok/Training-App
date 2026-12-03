@@ -3,10 +3,12 @@ import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
 import { authorizeRoleOrPermission } from '../middleware/auth.js';
 import { sendPushToUsers } from '../lib/webPush.js';
+import { isPostgres } from '../database/pool.js';
 
 const router = express.Router();
 
 async function ensureManualNotificationsSchema(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS manual_notifications (
       id INT AUTO_INCREMENT PRIMARY KEY,

@@ -591,7 +591,7 @@ router.get('/nutrition-equivalents', async (req, res) => {
       `SELECT id, name_gr, name_en, image_url, calories_per_100g, protein_per_100g,
               carbs_per_100g, fats_per_100g
        FROM foods
-       WHERE is_active = TRUE
+       WHERE is_active = 1
          AND LOWER(name_gr) <> LOWER(?)
          AND (name_en IS NULL OR LOWER(name_en) <> LOWER(?))`,
       [foodName, foodName],

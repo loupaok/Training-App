@@ -81,7 +81,13 @@ export function postgresQuery(sql, values = []) {
   const expanded = expandMysqlBulkValues(sql, values);
   let text = postgresPlaceholders(expanded.sql)
     .replace(/\bIFNULL\s*\(/gi, 'COALESCE(')
-    .replace(/\bCURDATE\s*\(\s*\)/gi, 'CURRENT_DATE');
+    .replace(/\bCURDATE\s*\(\s*\)/gi, 'CURRENT_DATE')
+    // MySQL's default collation makes LIKE case-insensitive; PostgreSQL's LIKE
+    // is case-sensitive. Every existing route relies on the MySQL behavior
+    // (search boxes for client/food/exercise names, etc.), so translate to
+    // PostgreSQL's case-insensitive equivalent instead of silently changing
+    // search results. `\b` doesn't match inside "ILIKE" (I is a word char).
+    .replace(/\bLIKE\b/gi, 'ILIKE');
 
   // PostgreSQL folds unquoted identifiers to lower case. The existing MySQL
   // routes use camelCase aliases extensively (e.g. `AS imageUrl`), which
