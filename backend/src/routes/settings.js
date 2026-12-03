@@ -83,6 +83,27 @@ const allowedMenuItems = [...new Set([
 ])];
 
 export async function ensureSettingsSchema(connection) {
+  if (isPostgres) {
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS cron_settings (
+        id SERIAL PRIMARY KEY,
+        job_key VARCHAR(50) UNIQUE NOT NULL,
+        job_name VARCHAR(150) NOT NULL,
+        description TEXT,
+        hour INTEGER DEFAULT 9,
+        minute INTEGER DEFAULT 0,
+        is_active BOOLEAN DEFAULT TRUE,
+        last_run TIMESTAMP NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await connection.query(
+      `INSERT INTO cron_settings (job_key, job_name, description, hour, minute)
+       VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?), (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)
+       ON CONFLICT (job_key) DO UPDATE SET job_name = EXCLUDED.job_name, description = EXCLUDED.description`,
+      cronSeeds.flat(),
+    );
+  }
   if (!isPostgres) {
     await connection.query(`
     CREATE TABLE IF NOT EXISTS cron_settings (

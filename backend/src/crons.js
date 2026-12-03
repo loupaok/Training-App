@@ -11,7 +11,10 @@ import { ensureClientActivityLogSchema, logActivity } from './lib/client-activit
 import { ensureMonthlyReviewSchema } from './routes/weekly-updates.js';
 
 const MONTHLY_REVIEW_URL = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/client/monthly-review`;
-const postgresCronsEnabled = !isPostgres || process.env.POSTGRES_ENABLE_CRONS === 'true';
+// All managed jobs below use PostgreSQL-compatible SQL. Set this explicitly
+// to "false" only during maintenance; PostgreSQL runs them by default.
+const postgresCronsEnabled = process.env.POSTGRES_ENABLE_CRONS !== 'false';
+const photoCleanupEnabled = process.env.ENABLE_PHOTO_CLEANUP_CRON === 'true';
 
 function scheduleWhenReady(...args) {
   if (!postgresCronsEnabled) return { stop() {} };
@@ -87,7 +90,7 @@ export async function runMonthlyReviewLifecycle() {
 
     const currentDate = isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
     const [clients] = await connection.query(`
-      SELECT subscription.client_id AS id, user.email, user.full_name,
+      SELECT subscription.client_id AS id, client_user.email, client_user.full_name,
              subscription.start_date, subscription.end_date
       FROM subscriptions subscription
       INNER JOIN (
@@ -97,8 +100,8 @@ export async function runMonthlyReviewLifecycle() {
           AND start_date <= ${currentDate} AND end_date >= ${currentDate}
         GROUP BY client_id
       ) active ON active.client_id = subscription.client_id AND active.end_date = subscription.end_date
-      INNER JOIN users user ON user.id = subscription.client_id
-      WHERE user.role = 'client' AND user.is_active = 1
+      INNER JOIN users client_user ON client_user.id = subscription.client_id
+      WHERE client_user.role = 'client' AND client_user.is_active = 1
     `);
 
     let opened = 0;
@@ -175,9 +178,9 @@ export async function runMonthlyReviewLifecycle() {
     );
 
     const [reminders] = await connection.query(`
-      SELECT review.id, review.cycle_no, review.due_at, user.id AS client_id, user.email, user.full_name
+      SELECT review.id, review.cycle_no, review.due_at, client_user.id AS client_id, client_user.email, client_user.full_name
       FROM monthly_reviews review
-      INNER JOIN users user ON user.id = review.client_id
+      INNER JOIN users client_user ON client_user.id = review.client_id
       WHERE review.status IN ('open', 'draft')
         AND DATE(review.due_at) = ${isPostgres ? "(CURRENT_DATE + INTERVAL '2 days')::date" : 'DATE_ADD(CURDATE(), INTERVAL 2 DAY)'}
         AND NOT EXISTS (
@@ -237,7 +240,7 @@ async function runSubscriptionStatus() {
     // Account records remain intact; only premium access becomes expired.
     await connection.query(
       `UPDATE users u
-       SET u.status = 'expired'
+       SET status = 'expired'
        WHERE u.role = 'client'
          AND u.status = 'active'
          AND EXISTS (
@@ -275,6 +278,10 @@ async function runSubscriptionStatus() {
 // ─── CRON 2 ──────────────────────────────────────────────────────────────────
 // Daily 01:00 — keep only the 3 most recent progress updates worth of photos per client
 scheduleWhenReady('0 1 * * *', async () => {
+  if (!photoCleanupEnabled) {
+    console.log('[CRON] Photo cleanup skipped (ENABLE_PHOTO_CLEANUP_CRON is not enabled).');
+    return;
+  }
   console.log('[CRON] Running photo cleanup...');
   try {
     const connection = await pool.getConnection();
@@ -514,6 +521,16 @@ export async function runBirthdayNotifications() {
         FOREIGN KEY (recipient_user_id) REFERENCES users(id) ON DELETE CASCADE
       )
     `);
+    else await connection.query(`
+      CREATE TABLE IF NOT EXISTS birthday_notification_deliveries (
+        id BIGSERIAL PRIMARY KEY,
+        client_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        recipient_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        birthday_year SMALLINT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (client_id, recipient_user_id, birthday_year)
+      )
+    `);
 
     const athensParts = new Intl.DateTimeFormat('en-US', {
       timeZone: 'Europe/Athens',
@@ -665,10 +682,7 @@ export async function rescheduleJob(jobKey, hour, minute, isActive, conn) {
 }
 
 async function loadCronSchedules() {
-  if (!postgresCronsEnabled) {
-    console.warn('[CRON] PostgreSQL cron jobs are disabled until their queries are ported.');
-    return;
-  }
+  if (!postgresCronsEnabled) return;
   let connection;
   try {
     connection = await pool.getConnection();
@@ -695,4 +709,4 @@ async function loadCronSchedules() {
 }
 
 void loadCronSchedules();
-console.log(postgresCronsEnabled ? 'Cron jobs registered' : 'Cron jobs deferred for PostgreSQL compatibility');
+console.log(postgresCronsEnabled ? 'Cron jobs registered' : 'Cron jobs disabled by POSTGRES_ENABLE_CRONS=false');

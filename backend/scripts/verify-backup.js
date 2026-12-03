@@ -10,7 +10,8 @@ if (!backupPath) {
 
 try {
   const manifest = JSON.parse(await readFile(path.join(backupPath, 'manifest.json'), 'utf8'));
-  await access(path.join(backupPath, 'database.sql'));
+  const databaseFile = manifest.dialect === 'postgres' ? 'database.dump' : 'database.sql';
+  await access(path.join(backupPath, databaseFile));
   await access(path.join(backupPath, 'uploads'));
   console.log(`Backup is structurally valid: ${manifest.createdAt}`);
 } catch (error) {
