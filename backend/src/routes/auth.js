@@ -339,6 +339,25 @@ router.post('/register', [
   }
 });
 
+// The frontend uses this narrow check to render the private staff login only
+// at the currently configured path. It intentionally returns no metadata and
+// exposes no list of staff URLs.
+router.get('/staff-login/:access', async (req, res) => {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    const staffLogin = await getStaffLoginSettings(connection);
+    const requestedSlug = normalizeStaffLoginSlug(req.params.access);
+    if (!requestedSlug || requestedSlug !== staffLogin.slug) return res.sendStatus(404);
+    return res.sendStatus(204);
+  } catch (error) {
+    console.error('Staff login path check failed:', error);
+    return res.sendStatus(404);
+  } finally {
+    connection?.release();
+  }
+});
+
 router.post('/login', [
   body('email').isEmail(),
   body('password').notEmpty(),
@@ -385,11 +404,13 @@ router.post('/login', [
       const staffLogin = await getStaffLoginSettings(connection);
       if (!req.body.staffPortal || submittedStaffSlug !== staffLogin.slug) {
         connection.release();
-        return res.status(403).json({ message: 'Για την ομάδα χρησιμοποιήστε το ιδιωτικό login προσωπικού.' });
+        // Keep the public login deliberately non-enumerating: do not disclose
+        // that an account belongs to staff or that another entry point exists.
+        return res.status(401).json({ message: 'Λάθος στοιχεία σύνδεσης. Προσπάθησε ξανά.' });
       }
     } else if (req.body.staffPortal) {
       connection.release();
-      return res.status(403).json({ message: 'Αυτό το login προορίζεται μόνο για την ομάδα SP Team.' });
+      return res.status(401).json({ message: 'Λάθος στοιχεία σύνδεσης. Προσπάθησε ξανά.' });
     }
 
     const accessToken = generateAccessToken(user);

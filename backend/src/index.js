@@ -61,6 +61,33 @@ const configuredOrigins = new Set([
   'ionic://localhost',
 ]);
 
+// Development can use local PostgreSQL trust authentication, but production
+// must never silently start with weak authentication or an open CORS policy.
+function validateProductionSecurityConfiguration() {
+  if (!isProduction) return;
+
+  const problems = [];
+  if ((process.env.JWT_SECRET || '').length < 32) {
+    problems.push('JWT_SECRET must be configured and at least 32 characters long');
+  }
+  if (isPostgres && !(process.env.POSTGRES_PASSWORD || '').trim()) {
+    problems.push('POSTGRES_PASSWORD must be configured when DB_DIALECT=postgres');
+  }
+  if (!(process.env.CORS_ORIGINS || process.env.FRONTEND_URL || '').trim()) {
+    problems.push('FRONTEND_URL or CORS_ORIGINS must be configured');
+  }
+
+  if (problems.length) {
+    throw new Error(`Unsafe production configuration: ${problems.join('; ')}`);
+  }
+
+  if (!process.env.SMTP_SETTINGS_ENCRYPTION_KEY) {
+    console.warn('SMTP_SETTINGS_ENCRYPTION_KEY is not configured; SMTP credentials use the JWT secret fallback. Configure a dedicated 32+ character key before enabling SMTP.');
+  }
+}
+
+validateProductionSecurityConfiguration();
+
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: Number(process.env.API_RATE_LIMIT_MAX || 600),
@@ -106,7 +133,10 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 app.use('/api', apiLimiter);
-app.use(['/api/auth/login', '/api/register'], authenticationLimiter);
+// staff-login/:access is a slug-guessing oracle (204/404 reveals whether a
+// guess matches the configured private staff URL) — rate-limit it alongside
+// the real auth endpoints.
+app.use(['/api/auth/login', '/api/auth/staff-login', '/api/register'], authenticationLimiter);
 app.use('/api', uploadLimiter);
 const bodyLimit = process.env.JSON_BODY_LIMIT || '1mb';
 // Stripe signs the exact raw request body. This route must remain before
