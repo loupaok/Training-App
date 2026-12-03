@@ -71,7 +71,7 @@ export function Hero({ hero }: { hero: HeroContent }) {
         </div>
 
         <div className="relative order-1 -mx-5 h-[23rem] overflow-hidden bg-black sm:hidden">
-          {hero?.backgroundImage && <Image src={hero.backgroundImage} alt={hero.backgroundImageAlt || ""} fill priority className="object-cover object-center" sizes="100vw" />}
+          {hero?.backgroundImage && <Image src={hero.backgroundImage} alt={hero.backgroundImageAlt || ""} fill priority className="object-cover object-center" sizes="(max-width: 639px) 100vw, 1px" />}
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/10" />
           {hero?.showWorkoutCard !== false && <WorkoutCard hero={hero} className="absolute inset-x-5 top-10 z-20" />}
         </div>

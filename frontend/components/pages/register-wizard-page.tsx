@@ -217,6 +217,7 @@ type AnswerValue = string | string[] | Record<string, string>;
 type ProgressPhotoAngle = "front" | "side" | "back";
 type IntakePhoto = { file: File; angle: ProgressPhotoAngle };
 type RegistrationIssue = { step: number; message: string };
+type RegistrationAccess = { mode: "open" | "invite_only" | "closed"; message: string };
 
 function isAnswerEmpty(value: AnswerValue | undefined): boolean {
   if (value === undefined) return true;
@@ -340,8 +341,14 @@ function RegisterWizardContent() {
   const [legalAccepted, setLegalAccepted] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
   const [confirmationIssues, setConfirmationIssues] = useState<RegistrationIssue[]>([]);
+  const [registrationAccess, setRegistrationAccess] = useState<RegistrationAccess | null>(null);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteChecking, setInviteChecking] = useState(false);
+  const [inviteError, setInviteError] = useState("");
+  const [inviteApproved, setInviteApproved] = useState(false);
 
   useEffect(() => {
+    api.get<RegistrationAccess>("/settings/registration-access").then(setRegistrationAccess).catch(() => {});
     api
       .get<QuestionnaireQuestion[]>("/questionnaire/questions")
       .then((rows) => setQuestions(
@@ -719,6 +726,34 @@ function RegisterWizardContent() {
       setSubmitting(false);
     }
   };
+
+  const verifyInvitation = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setInviteError("");
+    setInviteChecking(true);
+    try {
+      const result = await api.post<{ available: boolean }>("/check-email", { email: inviteEmail.trim() });
+      if (!result.available) {
+        setInviteError("Υπάρχει ήδη λογαριασμός με αυτό το email. Συνδέσου από τη σελίδα login.");
+        return;
+      }
+      setAccount((current) => ({ ...current, email: inviteEmail.trim().toLowerCase() }));
+      setInviteApproved(true);
+      setShowIntro(false);
+    } catch {
+      setInviteError("Το email δεν έχει πρόσκληση για εγγραφή. Επικοινώνησε με την ομάδα SP Team.");
+    } finally {
+      setInviteChecking(false);
+    }
+  };
+
+  if (authReady && !user && registrationAccess?.mode === "invite_only" && !inviteApproved) {
+    return <main className="grid min-h-screen place-items-center bg-[#f7f8fb] px-5 py-10"><section className="w-full max-w-xl rounded-[24px] border border-border bg-card p-7 text-center shadow-none sm:p-10"><p className="text-[11px] font-extrabold tracking-[1px] text-muted-foreground">SP TEAM COACHING</p><h1 className="mt-3 text-2xl font-extrabold tracking-[-.4px]">Εγγραφή μόνο με πρόσκληση</h1><p className="mx-auto mt-4 max-w-md text-sm leading-6 text-muted-foreground">{registrationAccess.message}</p><form onSubmit={verifyInvitation} className="mx-auto mt-7 max-w-sm text-left"><Label htmlFor="registration-invite-email">Email πρόσκλησης</Label><Input id="registration-invite-email" type="email" autoComplete="email" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="email@domain.gr" required className="mt-2 h-12" />{inviteError && <p className="mt-3 text-sm font-semibold text-destructive">{inviteError}</p>}<Button type="submit" disabled={inviteChecking} className="mt-4 h-11 w-full rounded-full bg-foreground font-extrabold text-background hover:bg-foreground/90">{inviteChecking ? "Έλεγχος…" : "Συνέχεια"}</Button></form><a href="/login" className="mt-6 inline-flex text-sm font-extrabold underline underline-offset-4">Έχω ήδη λογαριασμό</a></section></main>;
+  }
+
+  if (authReady && !user && registrationAccess && ["closed"].includes(registrationAccess.mode)) {
+    return <main className="grid min-h-screen place-items-center bg-[#f7f8fb] px-5 py-10"><section className="w-full max-w-xl rounded-[24px] border border-border bg-card p-7 text-center shadow-none sm:p-10"><p className="text-[11px] font-extrabold tracking-[1px] text-muted-foreground">SP TEAM COACHING</p><h1 className="mt-3 text-2xl font-extrabold tracking-[-.4px]">{registrationAccess.mode === "invite_only" ? "Εγγραφή μόνο με πρόσκληση" : "Οι εγγραφές είναι προσωρινά κλειστές"}</h1><p className="mx-auto mt-4 max-w-md text-sm leading-6 text-muted-foreground">{registrationAccess.message}</p><a href="/login" className="mt-7 inline-flex h-11 items-center justify-center rounded-full bg-foreground px-5 text-sm font-extrabold text-background">Έχω ήδη λογαριασμό</a></section></main>;
+  }
 
   if (stepIndex === steps.length) {
     return <SuccessScreen appName={branding.appName} paymentMethod={paymentMethod} selectedPlan={selectedPlan} onContinue={() => router.push("/client/pending")} />;

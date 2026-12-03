@@ -22,7 +22,7 @@ export function PlanSection({ planSection }: { planSection: PlanSection }) {
   return (
     <section id="plan" className="relative overflow-hidden py-12 text-white sm:py-28">
       <div className="absolute inset-0 -z-10">
-        {planSection?.sectionBackgroundImage && <Image src={planSection.sectionBackgroundImage} alt="" fill className="object-cover" sizes="100vw" />}
+        {planSection?.sectionBackgroundImage && <Image src={planSection.sectionBackgroundImage} alt="" fill className="object-cover" sizes="100vw" loading="eager" />}
         <div className="absolute inset-0 bg-navy-950/85" />
       </div>
 

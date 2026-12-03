@@ -17,6 +17,7 @@ import { registrationEmail } from '../lib/email-templates.js';
 import { logClientActivity } from '../lib/client-activity-log.js';
 import { optimizeImageBufferToFile, optimizeUploadedImages } from '../utils/image-optimization.js';
 import { registerClientIntakePhotos } from './media.js';
+import { getRegistrationAccessSettings, isEmailAllowedToRegister } from '../lib/registration-access-settings.js';
 
 // Registration-time intake photos/PDF. The user doesn't exist yet when the
 // upload arrives, so files are buffered in memory and only written to
@@ -239,6 +240,24 @@ async function ensureRegistrationProgressSchema(connection) {
 
 const router = express.Router();
 
+async function requirePublicRegistrationAccess(req, res, next) {
+  const connection = await pool.getConnection();
+  try {
+    const settings = await getRegistrationAccessSettings(connection);
+    if (isEmailAllowedToRegister(settings, req.body?.email)) return next();
+    return res.status(403).json({
+      code: 'REGISTRATION_NOT_AVAILABLE',
+      mode: settings.mode,
+      message: settings.message,
+    });
+  } catch (error) {
+    console.error('Registration access check failed:', error);
+    return res.status(503).json({ message: 'Η εγγραφή δεν είναι διαθέσιμη αυτή τη στιγμή.' });
+  } finally {
+    connection.release();
+  }
+}
+
 const WEEKDAY_INDEX = {
   Κυριακή: 0,
   Δευτέρα: 1,
@@ -266,7 +285,7 @@ function subscriptionPlanType(period) {
   return 'monthly';
 }
 
-router.post('/check-email', [body('email').isEmail()], async (req, res) => {
+router.post('/check-email', requirePublicRegistrationAccess, [body('email').isEmail()], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ message: 'Μη έγκυρο email.' });
 
@@ -453,7 +472,7 @@ router.get('/verify-email', async (req, res) => {
   }
 });
 
-router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name: 'pdf', maxCount: 1 }]), [
+router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name: 'pdf', maxCount: 1 }]), requirePublicRegistrationAccess, [
   body('firstName').notEmpty(),
   body('lastName').notEmpty(),
   body('email').isEmail(),

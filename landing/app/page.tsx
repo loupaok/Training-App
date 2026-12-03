@@ -14,7 +14,8 @@ import { Footer } from "@/components/Footer";
 import { JsonLd } from "@/components/JsonLd";
 import { FaqSection } from "@/components/FaqSection";
 import { FinalCta } from "@/components/FinalCta";
-import { AppDownload } from "@/components/AppDownload";
+
+export const dynamic = "force-dynamic";
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3100";
 
@@ -73,7 +74,6 @@ export default async function HomePage() {
         <FeatureStrip featuresStrip={featuresStrip} />
         <CoachProfile coachProfile={coachProfile} branding={branding} />
         <PlatformSection platformSection={platformSection} />
-        <AppDownload appUrl={process.env.NEXT_PUBLIC_APP_URL || ""} />
         <PlanSection planSection={planSection} />
         <PointsSection pointsSection={pointsSection} />
         <BeforeAfter intro={testimonialsIntro} transformations={testimonials} />

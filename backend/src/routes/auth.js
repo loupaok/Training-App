@@ -13,6 +13,7 @@ import { optimizeUploadedImage } from '../utils/image-optimization.js';
 import { sendMail, getEmailTemplate } from '../lib/mailer.js';
 import { passwordResetEmail } from '../lib/email-templates.js';
 import { getStaffLoginSettings, normalizeStaffLoginSlug } from '../lib/staff-login-settings.js';
+import { getRegistrationAccessSettings, isEmailAllowedToRegister } from '../lib/registration-access-settings.js';
 
 const router = express.Router();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -275,6 +276,19 @@ router.get('/me', authenticateToken, async (req, res) => {
 });
 
 router.post('/register', [
+  async (req, res, next) => {
+    const connection = await pool.getConnection();
+    try {
+      const settings = await getRegistrationAccessSettings(connection);
+      if (isEmailAllowedToRegister(settings, req.body?.email)) return next();
+      return res.status(403).json({ code: 'REGISTRATION_NOT_AVAILABLE', mode: settings.mode, message: settings.message });
+    } catch (error) {
+      console.error('Registration access check failed:', error);
+      return res.status(503).json({ message: 'Η εγγραφή δεν είναι διαθέσιμη αυτή τη στιγμή.' });
+    } finally {
+      connection.release();
+    }
+  },
   body('email').isEmail(),
   body('password').isLength({ min: 6 }),
   body('fullName').notEmpty()

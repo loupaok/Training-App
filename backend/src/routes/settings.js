@@ -6,6 +6,7 @@ import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import { sendMail } from '../lib/mailer.js';
 import { ensureSmtpSettingsSchema, getSmtpSettingsForAdmin, saveSmtpSettings } from '../lib/smtp-settings.js';
 import { getStaffLoginSettings, saveStaffLoginSettings } from '../lib/staff-login-settings.js';
+import { getRegistrationAccessSettings, saveRegistrationAccessSettings } from '../lib/registration-access-settings.js';
 
 const router = express.Router();
 
@@ -298,7 +299,37 @@ router.get('/legal/:key', async (req, res) => {
   }
 });
 
+router.get('/registration-access', async (_req, res) => {
+  const connection = await pool.getConnection();
+  try {
+    res.json(await getRegistrationAccessSettings(connection));
+  } catch (error) {
+    console.error('Registration access settings load failed:', error);
+    res.status(500).json({ message: 'Could not load registration access settings.' });
+  } finally {
+    connection.release();
+  }
+});
+
 router.use(authenticateToken, authorizeRole(['coach', 'admin']));
+
+router.put('/registration-access', authorizeRole(['admin']), [
+  body('mode').isIn(['open', 'invite_only', 'closed']),
+  body('message').optional().isString().isLength({ max: 1000 }),
+  body('inviteEmails').optional().isString().isLength({ max: 30000 }),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  const connection = await pool.getConnection();
+  try {
+    res.json(await saveRegistrationAccessSettings(connection, req.body, req.user.id));
+  } catch (error) {
+    console.error('Registration access settings save failed:', error);
+    res.status(500).json({ message: 'Could not save registration access settings.' });
+  } finally {
+    connection.release();
+  }
+});
 
 router.get('/staff-login', authorizeRole(['admin']), async (req, res) => {
   const connection = await pool.getConnection();

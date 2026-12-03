@@ -25,6 +25,7 @@ import {
   Clock,
   Target,
   ReceiptText,
+  Ticket,
   FileText,
   type LucideIcon,
 } from "lucide-react";
@@ -80,6 +81,7 @@ export const coachNavSections: CoachNavSection[] = [
     children: [
       { key: "discord", label: "Discord", path: "/coach/discord", icon: MessageCircle },
       { key: "pricing-plans", label: "Πλάνα & Τιμές", path: "/coach/pricing", icon: Tag },
+      { key: "coupons", label: "Κουπόνια", path: "/coach/coupons", icon: Ticket },
       { key: "questionnaire", label: "Ερωτηματολόγιο Εγγραφής", path: "/coach/questionnaire", icon: HelpCircle },
       { key: "update-questionnaire", label: "Ερωτηματολόγιο Update", path: "/coach/update-questionnaire", icon: ClipboardList },
       { key: "monthly-review-questionnaire", label: "Μηνιαία ανασκόπηση", path: "/coach/monthly-review-questionnaire", icon: ClipboardCheck },

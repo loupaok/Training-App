@@ -5,6 +5,7 @@ import { CoachShell } from "@/components/shell/coach-shell";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Card, CardLabel, CardValue } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -55,6 +56,12 @@ interface StaffLoginSettings {
   path: string;
 }
 
+interface RegistrationAccessSettings {
+  mode: "open" | "invite_only" | "closed";
+  message: string;
+  inviteEmails: string[];
+}
+
 const roleOptions = [
   { value: "admin", label: "Admin", description: "Πλήρης πρόσβαση σε όλη την πλατφόρμα." },
   { value: "moderator", label: "Moderator", description: "Βλέπει πελάτες και updates. Παίρνει έξτρα πρόσβαση μόνο όταν τη χρειάζεται." },
@@ -102,6 +109,8 @@ function AdminDashboardContent() {
   const [staffLogin, setStaffLogin] = useState<StaffLoginSettings | null>(null);
   const [staffLoginSlug, setStaffLoginSlug] = useState("");
   const [staffLoginSaving, setStaffLoginSaving] = useState(false);
+  const [registrationAccess, setRegistrationAccess] = useState<RegistrationAccessSettings | null>(null);
+  const [registrationAccessSaving, setRegistrationAccessSaving] = useState(false);
 
   useEffect(() => {
     fetchData();
@@ -111,15 +120,32 @@ function AdminDashboardContent() {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [usersData, statsData, staffLoginData] = await Promise.all([api.get<AdminUser[]>("/admin/users"), api.get<AdminStats>("/admin/stats"), api.get<StaffLoginSettings>("/settings/staff-login")]);
+      const [usersData, statsData, staffLoginData, registrationAccessData] = await Promise.all([api.get<AdminUser[]>("/admin/users"), api.get<AdminStats>("/admin/stats"), api.get<StaffLoginSettings>("/settings/staff-login"), api.get<RegistrationAccessSettings>("/settings/registration-access")]);
       setUsers(usersData);
       setStats(statsData);
       setStaffLogin(staffLoginData);
       setStaffLoginSlug(staffLoginData.slug);
+      setRegistrationAccess(registrationAccessData);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Δεν φορτώθηκαν οι χρήστες.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const saveRegistrationAccess = async () => {
+    if (!registrationAccess) return;
+    setError("");
+    setMessage("");
+    setRegistrationAccessSaving(true);
+    try {
+      const saved = await api.put<RegistrationAccessSettings>("/settings/registration-access", { ...registrationAccess, inviteEmails: registrationAccess.inviteEmails.join("\n") });
+      setRegistrationAccess(saved);
+      setMessage("Οι ρυθμίσεις νέων εγγραφών αποθηκεύτηκαν.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Δεν αποθηκεύτηκαν οι ρυθμίσεις νέων εγγραφών.");
+    } finally {
+      setRegistrationAccessSaving(false);
     }
   };
 
@@ -316,6 +342,37 @@ function AdminDashboardContent() {
         </div>
         {staffLogin && <p className="mt-4 text-xs text-muted-foreground">Ιδιωτική διεύθυνση: <span className="font-mono font-bold text-foreground">{staffLogin.path}</span> · Μπορείς να γράψεις δικό σου όνομα ή να επικολλήσεις πλήρες <span className="font-mono">/staff/…</span>. Δεν εμφανίζεται σε μενού ή αναζήτηση.</p>}
       </section>
+
+      {registrationAccess && <section className="mb-8 rounded-[20px] border border-border bg-card p-5 shadow-none sm:p-6">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+          <div className="max-w-2xl">
+            <p className="text-[11px] font-extrabold tracking-[1px] text-muted-foreground">ΠΡΟΣΒΑΣΗ ΠΕΛΑΤΩΝ</p>
+            <h2 className="mt-1 text-xl font-extrabold">Νέες εγγραφές</h2>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">Οι υπάρχοντες πελάτες μπαίνουν πάντα κανονικά. Η επιλογή ελέγχει μόνο τη δημιουργία νέου λογαριασμού από το δημόσιο register.</p>
+          </div>
+          <Select items={[{ value: "open", label: "Ανοιχτές εγγραφές" }, { value: "invite_only", label: "Μόνο με πρόσκληση" }, { value: "closed", label: "Κλειστές εγγραφές" }]} value={registrationAccess.mode} onValueChange={(value) => value && setRegistrationAccess((current) => current ? { ...current, mode: value as RegistrationAccessSettings["mode"] } : current)}>
+            <SelectTrigger className="h-11 w-full font-extrabold lg:w-[230px]"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="open">Ανοιχτές εγγραφές</SelectItem>
+              <SelectItem value="invite_only">Μόνο με πρόσκληση</SelectItem>
+              <SelectItem value="closed">Κλειστές εγγραφές</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        {registrationAccess.mode !== "open" && <div className="mt-5 max-w-3xl">
+          <Label htmlFor="registration-closed-message">Μήνυμα στη σελίδα εγγραφής</Label>
+          <Textarea id="registration-closed-message" value={registrationAccess.message} onChange={(event) => setRegistrationAccess((current) => current ? { ...current, message: event.target.value } : current)} className="mt-2 min-h-24 resize-y" />
+        </div>}
+        {registrationAccess.mode === "invite_only" && <div className="mt-5 max-w-3xl">
+          <Label htmlFor="registration-invite-emails">Emails με πρόσκληση</Label>
+          <Textarea id="registration-invite-emails" value={registrationAccess.inviteEmails.join("\n")} onChange={(event) => setRegistrationAccess((current) => current ? { ...current, inviteEmails: event.target.value.split(/[\s,;]+/).filter(Boolean) } : current)} placeholder="name@example.com&#10;another@example.com" className="mt-2 min-h-28 resize-y font-mono text-sm" />
+          <p className="mt-2 text-xs text-muted-foreground">Ένα email ανά γραμμή. Μόνο αυτά τα emails θα μπορούν να υποβάλουν την εγγραφή.</p>
+        </div>}
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <Button type="button" onClick={() => void saveRegistrationAccess()} disabled={registrationAccessSaving} className="h-11 rounded-full bg-foreground px-5 font-extrabold text-background hover:bg-foreground/90">{registrationAccessSaving ? "Αποθήκευση…" : "Αποθήκευση"}</Button>
+          <p className="text-xs text-muted-foreground">Στο «Μόνο με πρόσκληση» δημιουργείς εσύ τον πελάτη και του δίνεις πρόσβαση. Στις «Κλειστές» εμφανίζεται το μήνυμά σου.</p>
+        </div>
+      </section>}
 
       <section className="mb-8 rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-200 p-6 dark:border-slate-800">
