@@ -488,6 +488,7 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
   body('package_id').optional({ nullable: true, checkFalsy: true }).isInt({ min: 1 }),
   body('duration_months').optional({ nullable: true, checkFalsy: true }).isInt({ min: 1, max: 24 }),
   body('payment_method').isIn(['bank', 'stripe', 'paypal', 'cash']),
+  body('coupon_code').optional({ nullable: true, checkFalsy: true }).isString().isLength({ max: 64 }),
   body('privacyConsent').equals('true').withMessage('Privacy policy acceptance is required'),
   body('progressPhotoSocialConsent').isIn(['yes', 'no']).withMessage('Choose whether progress photos may be used on social media'),
 ], async (req, res) => {
@@ -532,6 +533,7 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
     package_id: packageId,
     duration_months: durationMonths,
     payment_method: paymentMethod,
+    coupon_code: couponCode,
     socialLinks,
     progressPhotoSocialConsent,
   } = req.body;
@@ -588,16 +590,32 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
 
     let packageQuote = null;
     let plan = null;
+    let priceQuote = null;
     if (packageId && durationMonths) {
       packageQuote = await getPackageQuote(connection, Number(packageId), Number(durationMonths));
       if (!packageQuote) {
         connection.release();
         return res.status(400).json({ message: 'Το επιλεγμένο πακέτο ή η διάρκειά του δεν είναι διαθέσιμα.' });
       }
+      // A brand-new registrant is always a "new" customer (clientId: null) —
+      // the same getPrice() the client checkout uses, priced server-side only.
+      const { getPrice } = await import('../lib/pricing.js');
+      priceQuote = await getPrice(connection, {
+        clientId: null,
+        email,
+        packageId: Number(packageId),
+        months: Number(durationMonths),
+        couponCode: couponCode || null,
+      });
+      if (couponCode && priceQuote?.couponError) {
+        connection.release();
+        return res.status(400).json({ message: priceQuote.couponError });
+      }
+      if (priceQuote) packageQuote.priceCents = priceQuote.finalCents;
       plan = {
         id: null,
         name: packageQuote.package.name,
-        price: packageQuote.price,
+        price: priceQuote ? priceQuote.finalCents / 100 : packageQuote.price,
         currency: 'EUR',
         period: `${packageQuote.duration.months} ${packageQuote.duration.months === 1 ? 'μήνας' : 'μήνες'}`,
       };

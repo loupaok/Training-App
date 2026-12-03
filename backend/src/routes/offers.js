@@ -25,6 +25,13 @@ function serializeOffer(row) {
     endsAt: row.ends_at || null,
     packageIds: parseIdList(row.package_ids),
     durationMonths: parseIdList(row.duration_months),
+    audience: row.audience || 'all',
+    maxRedemptions: row.max_redemptions === null || row.max_redemptions === undefined ? null : Number(row.max_redemptions),
+    redemptionsCount: Number(row.redemptions_count || 0),
+    stackWithCoupons: Boolean(row.stack_with_coupons),
+    notifyClients: Boolean(row.notify_clients),
+    showCountdown: Boolean(row.show_countdown),
+    closeRegistrationsOnEnd: Boolean(row.close_registrations_on_end),
     isActive: Boolean(row.is_active),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -90,6 +97,8 @@ const offerValidators = [
   body('durationMonths').isArray({ min: 1 }),
   body('startsAt').optional({ nullable: true }).isISO8601(),
   body('endsAt').optional({ nullable: true }).isISO8601(),
+  body('audience').optional().isIn(['all', 'new', 'existing']),
+  body('maxRedemptions').optional({ nullable: true }).isInt({ min: 1 }),
 ];
 
 router.post('/', offerValidators, async (request, response) => {
@@ -121,8 +130,9 @@ router.post('/', offerValidators, async (request, response) => {
     }
 
     const [result] = await connection.query(
-      `INSERT INTO offers (name, description, discount_type, discount_value_cents, starts_at, ends_at, package_ids, duration_months, is_active, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO offers (name, description, discount_type, discount_value_cents, starts_at, ends_at, package_ids, duration_months,
+        audience, max_redemptions, stack_with_coupons, notify_clients, show_countdown, close_registrations_on_end, is_active, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         request.body.name.trim(),
         request.body.description ? String(request.body.description).trim().slice(0, 2000) : null,
@@ -132,6 +142,12 @@ router.post('/', offerValidators, async (request, response) => {
         request.body.endsAt || null,
         packageIds.join(','),
         durationMonths.join(','),
+        request.body.audience || 'all',
+        request.body.maxRedemptions ? Number(request.body.maxRedemptions) : null,
+        Boolean(request.body.stackWithCoupons),
+        request.body.notifyClients !== false,
+        request.body.showCountdown !== false,
+        request.body.closeRegistrationsOnEnd !== false,
         request.body.isActive !== false,
         request.user.id,
       ],
@@ -184,7 +200,8 @@ router.put('/:offerId', offerValidators, async (request, response) => {
 
     await connection.query(
       `UPDATE offers SET name = ?, description = ?, discount_type = ?, discount_value_cents = ?, starts_at = ?, ends_at = ?,
-        package_ids = ?, duration_months = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        package_ids = ?, duration_months = ?, audience = ?, max_redemptions = ?, stack_with_coupons = ?, notify_clients = ?,
+        show_countdown = ?, close_registrations_on_end = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [
         request.body.name.trim(),
         request.body.description ? String(request.body.description).trim().slice(0, 2000) : null,
@@ -194,6 +211,12 @@ router.put('/:offerId', offerValidators, async (request, response) => {
         request.body.endsAt || null,
         packageIds.join(','),
         durationMonths.join(','),
+        request.body.audience || 'all',
+        request.body.maxRedemptions ? Number(request.body.maxRedemptions) : null,
+        Boolean(request.body.stackWithCoupons),
+        request.body.notifyClients !== false,
+        request.body.showCountdown !== false,
+        request.body.closeRegistrationsOnEnd !== false,
         request.body.isActive !== false,
         offerId,
       ],

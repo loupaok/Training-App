@@ -220,9 +220,11 @@ async function finalizeOnlinePayment(paymentId, providerReference) {
     await connection.beginTransaction();
 
     const [payments] = await connection.query(
-      `SELECT p.id, p.client_id, p.subscription_id, p.status, p.method, p.package_id, p.duration_months, p.price_cents, p.package_name_snapshot, s.plan_type, s.plan_id
+      `SELECT p.id, p.client_id, p.subscription_id, p.status, p.method, p.package_id, p.duration_months, p.price_cents, p.package_name_snapshot,
+              p.offer_id, p.coupon_id, p.discount_amount_cents, u.email AS client_email, s.plan_type, s.plan_id
        FROM payments p
        LEFT JOIN subscriptions s ON s.id = p.subscription_id
+       LEFT JOIN users u ON u.id = p.client_id
        WHERE p.id = ? FOR UPDATE`,
       [paymentId]
     );
@@ -243,6 +245,11 @@ async function finalizeOnlinePayment(paymentId, providerReference) {
        WHERE id = ? AND status = 'pending'`,
       [providerReference || null, payment.id]
     );
+
+    if (payment.offer_id || payment.coupon_id) {
+      const { confirmOfferAndCouponForPayment } = await import('../lib/offer-reservations.js');
+      await confirmOfferAndCouponForPayment(connection, payment);
+    }
 
     if (payment.subscription_id) {
       const monthsByPlanType = { monthly: 1, quarterly: 3, semi_annual: 6, annual: 12, custom: 1 };
@@ -309,7 +316,14 @@ async function finalizeOnlinePayment(paymentId, providerReference) {
     try { await syncDiscordSubscriptionRole(connection, payment.client_id); } catch (error) { console.error('Discord role sync after online payment failed:', error.message); }
     if (payment.package_id) {
       const quote = await getPackageQuote(connection, payment.package_id, payment.duration_months, { visibleOnly: false, includeDeleted: true });
-      if (quote) await awardPoints(connection, { clientId: payment.client_id, paymentId: payment.id, pointsOverride: quote.points, planNameOverride: payment.package_name_snapshot || quote.package.name });
+      if (quote) {
+        // Points are earned on what was actually charged (price_cents may be
+        // discounted by an offer/coupon), not the catalog's base price.
+        const { getPointsPerEuro } = await import('../lib/pricing.js');
+        const pointsPerEuro = await getPointsPerEuro(connection);
+        const points = payment.price_cents ? Math.round((Number(payment.price_cents) / 100) * pointsPerEuro) : quote.points;
+        await awardPoints(connection, { clientId: payment.client_id, paymentId: payment.id, pointsOverride: points, planNameOverride: payment.package_name_snapshot || quote.package.name });
+      }
     } else if (payment.plan_id) await awardPoints(connection, { clientId: payment.client_id, planId: payment.plan_id, paymentId: payment.id });
     await issueReceiptBestEffort(payment.id);
     return { alreadyCompleted: false, clientId: payment.client_id };
@@ -1720,6 +1734,7 @@ router.post('/me/billing', authorizeRole(['client']), [
   body('durationMonths').optional().isInt({ min: 1, max: 12 }),
   body('paymentMethod').isIn(['bank_transfer', 'stripe_card', 'paypal', 'cash']).withMessage('Valid payment method required'),
   body('note').optional({ nullable: true }).isString().trim().isLength({ max: 500 }).withMessage('Η σημείωση είναι πολύ μεγάλη.'),
+  body('couponCode').optional({ nullable: true }).isString().isLength({ max: 64 }),
   body('privacyPolicyAccepted').custom((value) => value === true).withMessage('Η αποδοχή της Πολιτικής Απορρήτου είναι υποχρεωτική.')
 ], async (req, res) => {
   const errors = validationResult(req);
@@ -1727,7 +1742,7 @@ router.post('/me/billing', authorizeRole(['client']), [
     return res.status(400).json({ errors: errors.array() });
   }
 
-  const { subscriptionPackage, packageId, durationMonths, paymentMethod, note } = req.body;
+  const { subscriptionPackage, packageId, durationMonths, paymentMethod, note, couponCode } = req.body;
   if ((!packageId || !durationMonths) && !subscriptionPackage) {
     return res.status(400).json({ message: 'Επίλεξε πακέτο και διάρκεια.' });
   }
@@ -1763,6 +1778,29 @@ router.post('/me/billing', authorizeRole(['client']), [
     if (!selectedPackage) {
       connection.release();
       return res.status(400).json({ message: 'Μη έγκυρο πακέτο συνδρομής.' });
+    }
+
+    // Offers/coupons only apply to package+duration purchases, priced through
+    // the same getPrice() the registration checkout and admin quote use.
+    let priceQuote = null;
+    if (packageQuote) {
+      const { getPrice } = await import('../lib/pricing.js');
+      priceQuote = await getPrice(connection, {
+        clientId: req.user.id,
+        email: req.user.email,
+        packageId: selectedPackage.packageId,
+        months: selectedPackage.months,
+        couponCode: couponCode || null,
+      });
+      if (couponCode && priceQuote?.couponError) {
+        connection.release();
+        return res.status(400).json({ message: priceQuote.couponError });
+      }
+      if (priceQuote) {
+        selectedPackage.price = priceQuote.finalCents / 100;
+        selectedPackage.priceCents = priceQuote.finalCents;
+        selectedPackage.points = priceQuote.pointsToEarn;
+      }
     }
 
     await connection.beginTransaction();
@@ -1808,8 +1846,8 @@ router.post('/me/billing', authorizeRole(['client']), [
     );
 
     const [paymentResult] = await connection.query(
-      `INSERT INTO payments (client_id, coach_id, subscription_id, amount, currency, method, status, reference_number, notes, privacy_policy_accepted_at, privacy_policy_version, package_id, duration_months, price_cents, package_name_snapshot, features_snapshot)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NOW(), ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO payments (client_id, coach_id, subscription_id, amount, currency, method, status, reference_number, notes, privacy_policy_accepted_at, privacy_policy_version, package_id, duration_months, price_cents, package_name_snapshot, features_snapshot, original_amount_cents, discount_amount_cents, offer_id, coupon_id)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         req.user.id,
         coachId,
@@ -1824,9 +1862,26 @@ router.post('/me/billing', authorizeRole(['client']), [
         selectedPackage.months || null,
         selectedPackage.priceCents || null,
         packageQuote?.package.name || null,
-        selectedPackage.features ? JSON.stringify(selectedPackage.features) : null
+        selectedPackage.features ? JSON.stringify(selectedPackage.features) : null,
+        priceQuote?.originalCents ?? null,
+        priceQuote?.discountCents || null,
+        priceQuote?.appliedOfferId || null,
+        priceQuote?.appliedCouponId || null,
       ]
     );
+
+    if (priceQuote?.appliedOfferId && priceQuote.offer?.maxRedemptions !== null && priceQuote.offer?.maxRedemptions !== undefined) {
+      const { createOfferReservation, holdMinutesForMethod } = await import('../lib/offer-reservations.js');
+      await createOfferReservation(connection, {
+        offerId: priceQuote.appliedOfferId,
+        clientId: req.user.id,
+        email: req.user.email,
+        packageId: selectedPackage.packageId,
+        durationMonths: selectedPackage.months,
+        paymentId: paymentResult.insertId,
+        holdMinutes: holdMinutesForMethod(paymentMethod === 'stripe_card' ? 'stripe' : paymentMethod),
+      });
+    }
 
     // A renewal or plan change must never revoke an already valid subscription.
     // New clients (or clients whose access has expired) remain pending as before.
@@ -1895,6 +1950,37 @@ router.post('/me/billing', authorizeRole(['client']), [
     connection.release();
     console.error(error);
     res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// Live price preview for the checkout UI — a coupon field "Εφαρμογή" button
+// calls this before the client actually submits payment. Never trust a price
+// computed on the client; /me/billing recomputes the same quote server-side.
+router.post('/me/billing/quote', authorizeRole(['client']), [
+  body('packageId').isInt({ min: 1 }),
+  body('durationMonths').isInt({ min: 1 }),
+  body('couponCode').optional({ nullable: true }).isString().isLength({ max: 64 }),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ message: 'Μη έγκυρο αίτημα τιμής.' });
+  const connection = await pool.getConnection();
+  try {
+    const { getPrice } = await import('../lib/pricing.js');
+    const quote = await getPrice(connection, {
+      clientId: req.user.id,
+      email: req.user.email,
+      packageId: Number(req.body.packageId),
+      months: Number(req.body.durationMonths),
+      couponCode: req.body.couponCode || null,
+    });
+    if (!quote) return res.status(400).json({ message: 'Μη έγκυρο πακέτο ή διάρκεια.' });
+    if (req.body.couponCode && quote.couponError) return res.status(400).json({ message: quote.couponError });
+    res.json(quote);
+  } catch (error) {
+    console.error('Billing quote failed:', error);
+    res.status(500).json({ message: 'Server error' });
+  } finally {
+    connection.release();
   }
 });
 
@@ -5548,7 +5634,8 @@ router.post('/:id/approve-payment', authorizeRoleOrPermission(['coach', 'admin']
     }
 
     const [payments] = await connection.query(
-      `SELECT p.id, p.subscription_id, p.amount, p.currency, p.method, p.status, p.proof_url, p.package_id, p.duration_months, p.price_cents, p.package_name_snapshot, s.plan_type, s.plan_id
+      `SELECT p.id, p.subscription_id, p.amount, p.currency, p.method, p.status, p.proof_url, p.package_id, p.duration_months, p.price_cents, p.package_name_snapshot,
+              p.offer_id, p.coupon_id, p.discount_amount_cents, s.plan_type, s.plan_id
        FROM payments p
        LEFT JOIN subscriptions s ON s.id = p.subscription_id
        WHERE p.client_id = ? AND p.status = 'pending' AND (? IS NULL OR p.id = ?)
@@ -5570,6 +5657,11 @@ router.post('/:id/approve-payment', authorizeRoleOrPermission(['coach', 'admin']
        WHERE id = ?`,
       [payments[0].id]
     );
+
+    if (payments[0].offer_id || payments[0].coupon_id) {
+      const { confirmOfferAndCouponForPayment } = await import('../lib/offer-reservations.js');
+      await confirmOfferAndCouponForPayment(connection, { ...payments[0], client_id: clientId, client_email: clients[0].email });
+    }
 
     if (payments[0].subscription_id) {
       const monthsByPlanType = { monthly: 1, quarterly: 3, semi_annual: 6, annual: 12, custom: 1 };
@@ -5651,7 +5743,12 @@ router.post('/:id/approve-payment', authorizeRoleOrPermission(['coach', 'admin']
     }
     if (payments[0].package_id) {
       const quote = await getPackageQuote(connection, payments[0].package_id, payments[0].duration_months, { visibleOnly: false, includeDeleted: true });
-      if (quote) await awardPoints(connection, { clientId, paymentId: payments[0].id, pointsOverride: quote.points, planNameOverride: payments[0].package_name_snapshot || quote.package.name });
+      if (quote) {
+        const { getPointsPerEuro } = await import('../lib/pricing.js');
+        const pointsPerEuro = await getPointsPerEuro(connection);
+        const points = payments[0].price_cents ? Math.round((Number(payments[0].price_cents) / 100) * pointsPerEuro) : quote.points;
+        await awardPoints(connection, { clientId, paymentId: payments[0].id, pointsOverride: points, planNameOverride: payments[0].package_name_snapshot || quote.package.name });
+      }
     } else if (payments[0].plan_id) await awardPoints(connection, { clientId, planId: payments[0].plan_id, paymentId: payments[0].id });
     connection.release();
 

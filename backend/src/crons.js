@@ -654,6 +654,22 @@ async function runDiscordRoleSync() {
 scheduleWhenReady('* * * * *', () => { void runDiscordRoleSync(); }, { timezone: 'Europe/Athens' });
 scheduleWhenReady('10 8 * * *', () => { void runMonthlyReviewLifecycle(); }, { timezone: 'Europe/Athens' });
 
+async function runReleaseExpiredOfferReservations() {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    const { releaseExpiredOfferReservations } = await import('./lib/offer-reservations.js');
+    const released = await releaseExpiredOfferReservations(connection);
+    if (released) console.log(`[CRON] Released ${released} expired offer reservation(s)`);
+  } catch (err) {
+    console.error('[CRON] Release expired offer reservations failed:', err.message);
+  } finally {
+    connection?.release();
+  }
+}
+
+scheduleWhenReady('*/5 * * * *', () => { void runReleaseExpiredOfferReservations(); }, { timezone: 'Europe/Athens' });
+
 const cronJobs = new Map();
 const managedCronJobs = new Map([
   ['update_reminder', runUpdateReminder],
