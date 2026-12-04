@@ -7,6 +7,7 @@ import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import { wcRequest, createCoupon, getCoupon, deleteCoupon } from '../lib/woocommerce.js';
 import { sendMail } from '../lib/mailer.js';
 import { logActivity } from '../lib/client-activity-log.js';
+import { isDoublePointsActive } from '../lib/marketing-automation.js';
 
 const router = express.Router();
 
@@ -101,8 +102,10 @@ export async function ensurePointsSchema(connection) {
 // (manual entry or bank-transfer approval). Never throws: a points-system
 // hiccup must not undo or fail the payment it's attached to.
 async function awardRulePoints(connection, { clientId, points, referenceType, referenceId, description, title = 'Κέρδισες πόντους!' }) {
-  const reward = Math.max(0, Math.round(Number(points) || 0));
+  const doublePoints = await isDoublePointsActive(connection);
+  const reward = Math.max(0, Math.round(Number(points) || 0)) * (doublePoints ? 2 : 1);
   if (!reward) return false;
+  if (doublePoints) description = `${description} (x2 — ενεργή προσφορά διπλών πόντων)`;
   const [existing] = await connection.query(
     `SELECT id FROM points_transactions WHERE client_id = ? AND reference_type = ? AND reference_id ${isPostgres ? 'IS NOT DISTINCT FROM' : '<=>'} ? LIMIT 1`,
     [clientId, referenceType, referenceId ?? null],
@@ -209,7 +212,9 @@ export async function awardPoints(connection, { clientId, planId, paymentId, poi
     if (!planId && !Number.isFinite(Number(pointsOverride))) return;
     await ensurePointsSchema(connection);
     const [plans] = planId ? await connection.query('SELECT name, points_reward FROM pricing_plans WHERE id = ?', [planId]) : [[]];
-    const reward = Number.isFinite(Number(pointsOverride)) ? Number(pointsOverride) : (Number(plans[0]?.points_reward) || 0);
+    const baseReward = Number.isFinite(Number(pointsOverride)) ? Number(pointsOverride) : (Number(plans[0]?.points_reward) || 0);
+    const doublePoints = await isDoublePointsActive(connection);
+    const reward = baseReward * (doublePoints ? 2 : 1);
     if (reward <= 0) return;
     if (paymentId) {
       const [[existing]] = await connection.query(

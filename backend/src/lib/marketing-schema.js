@@ -112,5 +112,14 @@ export async function ensureMarketingSchema(connection) {
     'show_countdown BOOLEAN NOT NULL DEFAULT TRUE',
     'close_registrations_on_end BOOLEAN NOT NULL DEFAULT TRUE',
     'registrations_closed_at TIMESTAMP NULL',
+    'start_notified_at TIMESTAMP NULL',
+  ]);
+
+  // Dedup flag for the abandoned-checkout reminder cron — win-back reuses an
+  // exact end_date match (like the existing +7-day expiry reminder) so it
+  // doesn't need one, but "pending_payment for >2h" is an inequality check
+  // that would otherwise re-fire every run.
+  await addColumns(connection, 'subscriptions', [
+    'abandoned_checkout_notified_at TIMESTAMP NULL',
   ]);
 }

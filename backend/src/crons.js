@@ -702,6 +702,54 @@ async function runRetryPendingBrevoContacts() {
 
 scheduleWhenReady('*/5 * * * *', () => { void runRetryPendingBrevoContacts(); }, { timezone: 'Europe/Athens' });
 
+async function runWinBackReminders() {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    const { sendWinBackReminders } = await import('./lib/marketing-automation.js');
+    const sent = await sendWinBackReminders(connection);
+    if (sent) console.log(`[CRON] Sent ${sent} win-back reminder(s)`);
+  } catch (err) {
+    console.error('[CRON] Win-back reminders failed:', err.message);
+  } finally {
+    connection?.release();
+  }
+}
+
+scheduleWhenReady('20 9 * * *', () => { void runWinBackReminders(); }, { timezone: 'Europe/Athens' });
+
+async function runAbandonedCheckoutReminders() {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    const { sendAbandonedCheckoutReminders } = await import('./lib/marketing-automation.js');
+    const sent = await sendAbandonedCheckoutReminders(connection);
+    if (sent) console.log(`[CRON] Sent ${sent} abandoned-checkout reminder(s)`);
+  } catch (err) {
+    console.error('[CRON] Abandoned checkout reminders failed:', err.message);
+  } finally {
+    connection?.release();
+  }
+}
+
+scheduleWhenReady('*/30 * * * *', () => { void runAbandonedCheckoutReminders(); }, { timezone: 'Europe/Athens' });
+
+async function runNotifyOfferStart() {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    const { notifyOfferStart } = await import('./lib/marketing-automation.js');
+    const notified = await notifyOfferStart(connection);
+    if (notified) console.log(`[CRON] Notified ${notified} client(s) about a started offer`);
+  } catch (err) {
+    console.error('[CRON] Offer-start notification failed:', err.message);
+  } finally {
+    connection?.release();
+  }
+}
+
+scheduleWhenReady('*/5 * * * *', () => { void runNotifyOfferStart(); }, { timezone: 'Europe/Athens' });
+
 const cronJobs = new Map();
 const managedCronJobs = new Map([
   ['update_reminder', runUpdateReminder],
