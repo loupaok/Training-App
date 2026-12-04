@@ -133,6 +133,30 @@ interface PaymentOptions {
 
 type RegistrationPaymentMethod = "bank" | "stripe" | "paypal" | "cash";
 
+interface RegisterPriceQuote {
+  package: { id: number; name: string };
+  duration: { months: number };
+  originalCents: number;
+  finalCents: number;
+  discountCents: number;
+  pointsToEarn: number;
+  offer: {
+    id: number;
+    name: string;
+    discountType: "percent" | "fixed";
+    discountValueCents: number;
+    endsAt: string | null;
+    showCountdown: boolean;
+    maxRedemptions: number | null;
+    seatsRemaining: number | null;
+  } | null;
+  offerApplied: boolean;
+  coupon: { id: number; code: string; discountType: "percent" | "fixed"; discountValueCents: number } | null;
+  couponApplied: boolean;
+  couponError: string | null;
+  message: string | null;
+}
+
 interface AccountForm {
   firstName: string;
   lastName: string;
@@ -322,6 +346,10 @@ function RegisterWizardContent() {
   const [plans, setPlans] = useState<PricingPlan[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState<number | string | null>(null);
   const [selectedDurationMonths, setSelectedDurationMonths] = useState(1);
+  const [couponCode, setCouponCode] = useState("");
+  const [priceQuote, setPriceQuote] = useState<RegisterPriceQuote | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [couponError, setCouponError] = useState("");
 
   const [paymentMethod, setPaymentMethod] = useState<RegistrationPaymentMethod>("bank");
   const [paymentOptions, setPaymentOptions] = useState<PaymentOptions>({ bankTransferEnabled: true, cashEnabled: false, stripeEnabled: false, paypalEnabled: false });
@@ -522,6 +550,41 @@ function RegisterWizardContent() {
   };
 
   const selectedPlan = plans.find((plan) => String(plan.id) === String(selectedPlanId)) || null;
+
+  const fetchPriceQuote = async (packageId: number, durationMonths: number, code: string) => {
+    setQuoteLoading(true);
+    setCouponError("");
+    try {
+      const result = await api.post<RegisterPriceQuote>("/register/quote", {
+        packageId,
+        durationMonths,
+        couponCode: code.trim() || undefined,
+        email: account.email.trim() || undefined,
+      });
+      setPriceQuote(result);
+      if (code.trim() && result.couponError) setCouponError(result.couponError);
+    } catch (err) {
+      setPriceQuote(null);
+      setCouponError(err instanceof Error ? err.message : "\u0394\u03b5\u03bd \u03ae\u03c4\u03b1\u03bd \u03b4\u03c5\u03bd\u03b1\u03c4\u03cc\u03c2 \u03bf \u03c5\u03c0\u03bf\u03bb\u03bf\u03b3\u03b9\u03c3\u03bc\u03cc\u03c2 \u03c4\u03b9\u03bc\u03ae\u03c2.");
+    } finally {
+      setQuoteLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!selectedPlan?.packageId || !selectedPlan?.durationMonths) {
+      setPriceQuote(null);
+      return;
+    }
+    void fetchPriceQuote(selectedPlan.packageId, selectedPlan.durationMonths, couponCode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPlan?.packageId, selectedPlan?.durationMonths]);
+
+  const applyCoupon = () => {
+    if (!selectedPlan?.packageId || !selectedPlan?.durationMonths) return;
+    void fetchPriceQuote(selectedPlan.packageId, selectedPlan.durationMonths, couponCode);
+  };
+
   const normalizeQuestion = (question: string) => question.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("el-GR");
   const fixedAnswerForQuestion = (question: QuestionnaireQuestion): string | undefined => {
     const label = normalizeQuestion(question.question);
@@ -688,6 +751,7 @@ function RegisterWizardContent() {
       formData.append("plan_id", String(Number(selectedPlanId)));
     }
     formData.append("payment_method", paymentMethod);
+    if (couponCode.trim()) formData.append("coupon_code", couponCode.trim());
     formData.append("privacyConsent", "true");
     formData.append("progressPhotoSocialConsent", progressPhotoSocialConsent);
     formData.append("answers", JSON.stringify(answersPayload));
@@ -818,7 +882,7 @@ function RegisterWizardContent() {
               />
             )}
             {stepIndex === 4 && (
-              <PlanStep plans={plans} selectedPlanId={selectedPlanId} selectedDurationMonths={selectedDurationMonths} onDurationChange={(months) => { setSelectedDurationMonths(months); const next = plans.find((plan) => plan.durationMonths === months); if (next) setSelectedPlanId(next.id); }} onSelect={setSelectedPlanId} />
+              <PlanStep plans={plans} selectedPlanId={selectedPlanId} selectedDurationMonths={selectedDurationMonths} onDurationChange={(months) => { setSelectedDurationMonths(months); const next = plans.find((plan) => plan.durationMonths === months); if (next) setSelectedPlanId(next.id); }} onSelect={setSelectedPlanId} priceQuote={priceQuote} quoteLoading={quoteLoading} couponCode={couponCode} onCouponCodeChange={setCouponCode} onApplyCoupon={applyCoupon} couponError={couponError} />
             )}
             {stepIndex === 5 && (
               <PaymentStep
@@ -828,6 +892,7 @@ function RegisterWizardContent() {
                 selectedPlan={selectedPlan}
                 onChangePlan={() => setStepIndex(4)}
                 paymentOptions={paymentOptions}
+                priceQuote={priceQuote}
               />
             )}
             {stepIndex === 6 && (
@@ -1657,12 +1722,24 @@ function PlanStep({
   selectedDurationMonths,
   onDurationChange,
   onSelect,
+  priceQuote,
+  quoteLoading,
+  couponCode,
+  onCouponCodeChange,
+  onApplyCoupon,
+  couponError,
 }: {
   plans: PricingPlan[];
   selectedPlanId: number | string | null;
   selectedDurationMonths: number;
   onDurationChange: (months: number) => void;
   onSelect: (id: number | string) => void;
+  priceQuote?: RegisterPriceQuote | null;
+  quoteLoading?: boolean;
+  couponCode?: string;
+  onCouponCodeChange?: (value: string) => void;
+  onApplyCoupon?: () => void;
+  couponError?: string;
 }) {
   if (!plans.length) {
     return <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">Φόρτωση πλάνων...</p>;
@@ -1673,14 +1750,40 @@ function PlanStep({
   const plansForDuration = plans.filter((plan) => plan.durationMonths === selectedDurationMonths)
   const basePlan = plansForDuration[0]
   const commonFeatures = [...new Set(plans.flatMap((plan) => plan.features.filter((feature) => feature.included).map((feature) => feature.text)))].slice(0, 10)
+  const quoteMatches = Boolean(priceQuote && selectedPlan && priceQuote.package.id === selectedPlan.packageId && priceQuote.duration.months === selectedPlan.durationMonths)
+  const activeQuote = quoteMatches ? priceQuote : null
+  const displayTotal = activeQuote ? activeQuote.finalCents / 100 : Number(selectedPlan?.price || 0)
+  const hasDiscount = Boolean(activeQuote && activeQuote.discountCents > 0)
+  const liveOffer = activeQuote?.offer || null
 
   return <section className="space-y-6">
     <div><p className="text-[12px] font-extrabold tracking-[1px] text-muted-foreground">ΒΗΜΑ 5 ΑΠΟ 7</p><h2 className="mt-1 text-[28px] font-extrabold tracking-[-.6px]">Διάλεξε το πακέτο σου</h2><p className="mt-1 max-w-3xl text-[14px] leading-6 text-muted-foreground">Εξατομικευμένη καθοδήγηση στην προπόνηση, στη διατροφή και στα συμπληρώματα, με τακτική αξιολόγηση της προόδου σου.</p></div>
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_300px]">
-      <div className="min-w-0 space-y-5"><div><p className="mb-2 text-[13px] font-extrabold">Διάρκεια συνεργασίας</p><div className="grid grid-cols-2 rounded-[16px] border border-border bg-card p-[5px] sm:grid-cols-4">{durations.map((months) => { const selected = selectedDurationMonths === months; const oneMonth = plans.find((plan) => plan.durationMonths === 1 && plan.name === plansForDuration[0]?.name); const current = plans.find((plan) => plan.durationMonths === months && plan.name === plansForDuration[0]?.name); const discount = oneMonth && current ? Math.round((1 - Number(current.price) / (Number(oneMonth.price) * months)) * 100) : 0; return <button key={months} type="button" onClick={() => onDurationChange(months)} className={`flex h-[46px] items-center justify-center gap-1.5 rounded-[12px] text-[13px] font-extrabold ${selected ? "bg-foreground text-background" : "text-foreground hover:bg-muted"}`}>{months} {months === 1 ? "μήνας" : "μήνες"}{discount > 0 && <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${selected ? "bg-accent text-accent-foreground" : "bg-[var(--sp-lime-soft)] text-foreground"}`}>−{discount}%</span>}</button> })}</div></div>
+      <div className="min-w-0 space-y-5">
+        {liveOffer && (
+          <div className="flex flex-wrap items-center gap-2 rounded-[12px] border border-accent/40 bg-accent/10 px-3 py-2.5 text-[13px] font-bold text-foreground">
+            <Badge className="h-6 rounded-full bg-accent px-2.5 text-[11px] font-extrabold text-accent-foreground">Προσφορά</Badge>
+            <span>{liveOffer.name}</span>
+            {liveOffer.showCountdown && offerCountdownLabel(liveOffer.endsAt) && <span className="text-muted-foreground">· {offerCountdownLabel(liveOffer.endsAt)}</span>}
+            {liveOffer.seatsRemaining !== null && liveOffer.seatsRemaining <= 5 && (
+              <span className="ml-auto rounded-full bg-destructive/10 px-2 py-1 text-[11px] font-extrabold text-destructive">Μένουν {liveOffer.seatsRemaining} θέσεις</span>
+            )}
+          </div>
+        )}
+        <div><p className="mb-2 text-[13px] font-extrabold">Διάρκεια συνεργασίας</p><div className="grid grid-cols-2 rounded-[16px] border border-border bg-card p-[5px] sm:grid-cols-4">{durations.map((months) => { const selected = selectedDurationMonths === months; const oneMonth = plans.find((plan) => plan.durationMonths === 1 && plan.name === plansForDuration[0]?.name); const current = plans.find((plan) => plan.durationMonths === months && plan.name === plansForDuration[0]?.name); const discount = oneMonth && current ? Math.round((1 - Number(current.price) / (Number(oneMonth.price) * months)) * 100) : 0; return <button key={months} type="button" onClick={() => onDurationChange(months)} className={`flex h-[46px] items-center justify-center gap-1.5 rounded-[12px] text-[13px] font-extrabold ${selected ? "bg-foreground text-background" : "text-foreground hover:bg-muted"}`}>{months} {months === 1 ? "μήνας" : "μήνες"}{discount > 0 && <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${selected ? "bg-accent text-accent-foreground" : "bg-[var(--sp-lime-soft)] text-foreground"}`}>−{discount}%</span>}</button> })}</div></div>
       <RadioGroup value={String(selectedPlanId || "")} onValueChange={(value) => value && onSelect(value)} className="grid gap-[14px] sm:grid-cols-2">{plansForDuration.map((plan) => <PlanOption key={plan.id} plan={plan} selected={String(plan.id) === String(selectedPlanId)} onSelect={() => onSelect(plan.id)} basePrice={Number(basePlan?.price || 0)} />)}</RadioGroup>
+      <div className="space-y-1.5">
+        <p className="text-[13px] font-extrabold">Κουπόνι</p>
+        <div className="flex gap-2">
+          <Input value={couponCode || ""} onChange={(event) => onCouponCodeChange?.(event.target.value.toUpperCase())} placeholder="π.χ. WELCOME10" className="h-11 flex-1 rounded-[12px] font-mono" />
+          <Button type="button" variant="outline" className="h-11 rounded-[12px] px-4 font-bold" disabled={quoteLoading} onClick={() => onApplyCoupon?.()}>Εφαρμογή</Button>
+        </div>
+        {couponError && <p className="text-[12px] font-semibold text-destructive">{couponError}</p>}
+        {activeQuote?.message && <p className="text-[12px] font-semibold text-muted-foreground">{activeQuote.message}</p>}
+        {hasDiscount && activeQuote && <p className="text-[12px] font-semibold text-[#3f6b00] dark:text-accent">Εξοικονόμηση {(activeQuote.discountCents / 100).toLocaleString("el-GR", { minimumFractionDigits: 2 })} €{activeQuote.couponApplied && activeQuote.coupon ? ` με το κουπόνι ${activeQuote.coupon.code}` : activeQuote.offerApplied && activeQuote.offer ? ` με την προσφορά «${activeQuote.offer.name}»` : ""}</p>}
+      </div>
       <Card className="rounded-[20px] border-border shadow-none"><CardContent className="p-5"><h3 className="text-[16px] font-extrabold">Όλες οι διάρκειες περιλαμβάνουν τις ίδιες παροχές</h3><div className="mt-4 grid gap-2.5 sm:grid-cols-2">{commonFeatures.map((feature) => <p key={feature} className="flex gap-2 text-[13px] leading-5"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" />{feature}</p>)}</div><p className="mt-4 rounded-xl bg-muted px-3 py-2 text-xs text-muted-foreground">Η ημέρα update συμφωνείται από Δευτέρα έως Σάββατο. Η Κυριακή εξαιρείται.</p></CardContent></Card></div>
-      <aside className="space-y-4 xl:sticky xl:top-6 xl:self-start"><Card className="overflow-hidden rounded-[22px] border-[#0b0b0b] bg-[#0b0b0b] text-white shadow-none"><CardContent className="relative flex flex-col gap-4 p-[22px]"><span className="absolute right-[26px] -top-5 h-[70px] w-[10px] -skew-x-[18deg] bg-accent" /><p className="relative text-[11px] font-extrabold tracking-[1px] text-[#9a9a9a]">Η ΕΠΙΛΟΓΗ ΣΟΥ</p><div className="relative flex items-center gap-2"><p className="text-[26px] font-extrabold italic">{selectedPlan?.name || "—"}</p>{selectedPlan?.isPopular && <span className="inline-flex h-6 items-center gap-1 rounded-full bg-accent px-2 text-[11px] font-extrabold text-accent-foreground">★ Δημοφιλές</span>}</div><div className="relative flex flex-col gap-[10px] border-y border-[#262626] py-[14px] text-[14px]"><p className="flex justify-between"><span className="text-[#9a9a9a]">Διάρκεια</span><b>{selectedDurationMonths} {selectedDurationMonths === 1 ? "μήνας" : "μήνες"}</b></p><p className="flex justify-between"><span className="text-[#9a9a9a]">Πόντοι που κερδίζεις</span><b>+{Number(selectedPlan?.pointsReward || 0).toLocaleString("el-GR")}</b></p></div><p className="relative flex items-baseline justify-between"><span className="text-[14px] text-[#bdbdbd]">Σύνολο</span><b className="text-[30px] text-accent">{Number(selectedPlan?.price || 0).toLocaleString("el-GR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</b></p></CardContent></Card>
+      <aside className="space-y-4 xl:sticky xl:top-6 xl:self-start"><Card className="overflow-hidden rounded-[22px] border-[#0b0b0b] bg-[#0b0b0b] text-white shadow-none"><CardContent className="relative flex flex-col gap-4 p-[22px]"><span className="absolute right-[26px] -top-5 h-[70px] w-[10px] -skew-x-[18deg] bg-accent" /><p className="relative text-[11px] font-extrabold tracking-[1px] text-[#9a9a9a]">Η ΕΠΙΛΟΓΗ ΣΟΥ</p><div className="relative flex items-center gap-2"><p className="text-[26px] font-extrabold italic">{selectedPlan?.name || "—"}</p>{selectedPlan?.isPopular && <span className="inline-flex h-6 items-center gap-1 rounded-full bg-accent px-2 text-[11px] font-extrabold text-accent-foreground">★ Δημοφιλές</span>}</div><div className="relative flex flex-col gap-[10px] border-y border-[#262626] py-[14px] text-[14px]"><p className="flex justify-between"><span className="text-[#9a9a9a]">Διάρκεια</span><b>{selectedDurationMonths} {selectedDurationMonths === 1 ? "μήνας" : "μήνες"}</b></p><p className="flex justify-between"><span className="text-[#9a9a9a]">Πόντοι που κερδίζεις</span><b>+{Number(activeQuote?.pointsToEarn ?? selectedPlan?.pointsReward ?? 0).toLocaleString("el-GR")}</b></p></div><p className="relative flex items-baseline justify-between"><span className="text-[14px] text-[#bdbdbd]">Σύνολο</span><span className="text-right">{hasDiscount && <span className="mr-1.5 block text-[13px] text-[#9a9a9a] line-through">{Number(selectedPlan?.price || 0).toLocaleString("el-GR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</span>}<b className="text-[30px] text-accent">{displayTotal.toLocaleString("el-GR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</b></span></p></CardContent></Card>
       <Card className="rounded-[20px] border-border shadow-none"><CardContent className="p-5"><h3 className="mb-2 text-[15px] font-extrabold">Όλες οι τιμές (€)</h3><div className="overflow-x-auto"><table className="w-full text-[12px]"><thead className="text-[10px] tracking-wide text-muted-foreground"><tr><th></th>{plansForDuration.map((plan) => <th key={plan.id} className="px-1 py-1 text-right">{plan.name.toUpperCase()}</th>)}</tr></thead><tbody>{durations.map((months) => <tr key={months} className="border-t border-border/70"><th className="py-2 text-left">{months}μ</th>{plansForDuration.map((plan) => { const price = plans.find((item) => item.name === plan.name && item.durationMonths === months); const isSelected = price && String(price.id) === String(selectedPlanId); return <td key={plan.id} className={`cursor-pointer rounded-lg px-1 py-2 text-right ${isSelected ? "bg-[var(--sp-lime-soft)] font-extrabold" : ""}`} onClick={() => price && (onDurationChange(months), onSelect(price.id))}>{price ? Number(price.price).toLocaleString("el-GR") : "—"}</td>})}</tr>)}</tbody></table></div></CardContent></Card></aside>
     </div>
   </section>;
@@ -1719,6 +1822,16 @@ function PlanOption({ plan, selected, onSelect, basePrice }: { plan: PricingPlan
 
 function plansLevel(name: string) { const normalized = name.toLocaleLowerCase("el-GR"); return normalized.includes("direct") ? 3 : normalized.includes("premium") ? 2 : normalized.includes("plus") ? 1 : 0 }
 
+function offerCountdownLabel(endsAt: string | null): string | null {
+  if (!endsAt) return null;
+  const remainingMs = new Date(endsAt).getTime() - Date.now();
+  if (remainingMs <= 0) return null;
+  const hours = Math.ceil(remainingMs / 3600000);
+  if (hours < 24) return `Λήγει σε ${hours} ${hours === 1 ? "ώρα" : "ώρες"}`;
+  const days = Math.ceil(hours / 24);
+  return `Λήγει σε ${days} ${days === 1 ? "ημέρα" : "ημέρες"}`;
+}
+
 function PaymentStep({
   paymentMethod,
   onPaymentMethodChange,
@@ -1726,6 +1839,7 @@ function PaymentStep({
   selectedPlan,
   onChangePlan,
   paymentOptions,
+  priceQuote,
 }: {
   paymentMethod: RegistrationPaymentMethod;
   onPaymentMethodChange: (value: RegistrationPaymentMethod) => void;
@@ -1733,8 +1847,12 @@ function PaymentStep({
   selectedPlan: PricingPlan | null;
   onChangePlan: () => void;
   paymentOptions: PaymentOptions;
+  priceQuote?: RegisterPriceQuote | null;
 }) {
-  const amount = Number(selectedPlan?.price || 0);
+  const quoteMatches = Boolean(priceQuote && selectedPlan && priceQuote.package.id === selectedPlan.packageId && priceQuote.duration.months === selectedPlan.durationMonths);
+  const activeQuote = quoteMatches ? priceQuote : null;
+  const amount = activeQuote ? activeQuote.finalCents / 100 : Number(selectedPlan?.price || 0);
+  const hasDiscount = Boolean(activeQuote && activeQuote.discountCents > 0);
   const copy = (value: string) => navigator.clipboard?.writeText(value).catch(() => {});
   const bankAccounts = (paymentOptions.bankAccounts || [])
     .filter((account) => account.isVisible)
@@ -1769,7 +1887,7 @@ function PaymentStep({
         {paymentMethod === "bank" && bankAccounts.length > 0 && <RegistrationBankAccounts accounts={bankAccounts} amount={amount} onCopy={copy} />}
         {(paymentMethod === "stripe" || paymentMethod === "paypal") ? <Card className="rounded-[18px] border-border bg-card shadow-none"><CardContent className="space-y-3 p-[18px]"><div className="flex flex-wrap gap-2">{paymentMethod === "stripe" ? ["VISA", "Mastercard", "Apple Pay", "Google Pay"].map((name) => <span key={name} className="rounded-[8px] border border-border px-2.5 py-1.5 text-[11px] font-extrabold">{name}</span>) : <span className="rounded-[8px] border border-border px-2.5 py-1.5 text-[11px] font-extrabold">PayPal</span>}</div><p className="text-[13px] text-muted-foreground">{paymentMethod === "stripe" ? "Ασφαλής πληρωμή μέσω Stripe. Θα μεταφερθείς στη σελίδα πληρωμής και επιστρέφεις αυτόματα." : "Θα μεταφερθείς με ασφάλεια στο PayPal για να ολοκληρώσεις την πληρωμή σου."}</p><p className="rounded-[12px] bg-[var(--sp-lime-soft)] px-3 py-3 text-[13px] font-bold text-foreground">⚡ Η πληρωμή επιβεβαιώνεται αμέσως. Ο coach θα αξιολογήσει το ερωτηματολόγιό σου πριν σου στείλει τα πλάνα.</p></CardContent></Card> : paymentMethod === "cash" ? <Card className="rounded-[18px] border-border bg-card shadow-none"><CardContent className="p-[18px]"><h3 className="text-[15px] font-extrabold">Πληρωμή με μετρητά</h3><p className="mt-2 text-[13px] leading-5 text-muted-foreground">Δίνεις το ποσό στον coach από κοντά. Η πληρωμή και τα πλάνα σου περιμένουν την επιβεβαίωσή του.</p></CardContent></Card> : bankDetails && <Card className="rounded-[18px] border-border bg-card shadow-none"><CardContent className="p-[18px]"><div className="mb-4 flex items-center justify-between"><h3 className="text-[15px] font-extrabold">Στοιχεία κατάθεσης</h3><span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-extrabold">{bankDetails.bankName}</span></div><div className="grid gap-3 sm:grid-cols-2">{[["Δικαιούχος", bankDetails.beneficiary], ["IBAN", bankDetails.iban], ["Ποσό", `${amount.toLocaleString("el-GR", { minimumFractionDigits: 2 })} €`], ["Αιτιολογία", "Θα δοθεί μετά την ολοκλήρωση"]].map(([label, value]) => <div key={label} className="flex min-w-0 items-center gap-2 rounded-[13px] bg-muted p-3"><span className="min-w-0 flex-1"><small className="block text-[11px] text-muted-foreground">{label}</small><b className="block truncate text-[12px]">{value}</b></span>{label !== "Ποσό" && <button type="button" aria-label={`Αντιγραφή ${label}`} onClick={() => copy(value)} className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] border border-border bg-card"><Copy className="h-3.5 w-3.5" /></button>}</div>)}</div><p className="mt-4 text-[12px] text-muted-foreground">Μπορείς να κάνεις την κατάθεση και αργότερα. Τα στοιχεία θα σε περιμένουν στην αρχική σου.</p></CardContent></Card>}
       </div>
-      <aside className="space-y-4 xl:sticky xl:top-6 xl:self-start"><Card className="overflow-hidden rounded-[22px] border-[#0b0b0b] bg-[#0b0b0b] text-white shadow-none"><CardContent className="relative flex flex-col gap-4 p-[22px]"><span className="absolute right-[26px] -top-5 h-[70px] w-[10px] -skew-x-[18deg] bg-accent" /><p className="relative text-[11px] font-extrabold tracking-[1px] text-[#9a9a9a]">Η ΕΠΙΛΟΓΗ ΣΟΥ</p><div className="relative flex items-center gap-2"><p className="text-[26px] font-extrabold italic">{selectedPlan?.name || "—"}</p>{selectedPlan?.isPopular && <span className="inline-flex h-6 items-center gap-1 rounded-full bg-accent px-2 text-[11px] font-extrabold text-accent-foreground">★ Δημοφιλές</span>}</div><div className="relative flex flex-col gap-[10px] border-y border-[#262626] py-[14px] text-[14px]"><p className="flex justify-between"><span className="text-[#9a9a9a]">Διάρκεια</span><b>{selectedPlan?.durationMonths === 1 ? "1 μήνας" : `${selectedPlan?.durationMonths || "—"} μήνες`}</b></p><p className="flex justify-between"><span className="text-[#9a9a9a]">Πόντοι που κερδίζεις</span><b>+{Number(selectedPlan?.pointsReward || 0).toLocaleString("el-GR")}</b></p></div><p className="relative flex items-baseline justify-between"><span className="text-[14px] text-[#bdbdbd]">Σύνολο</span><b className="text-[30px] text-accent">{amount.toLocaleString("el-GR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</b></p></CardContent></Card><Card className="rounded-[20px] border-border shadow-none"><CardContent className="p-5"><h3 className="text-[15px] font-extrabold">Πότε ξεκινάς</h3><PaymentActivationInfo paymentOptions={paymentOptions} /></CardContent></Card></aside>
+      <aside className="space-y-4 xl:sticky xl:top-6 xl:self-start"><Card className="overflow-hidden rounded-[22px] border-[#0b0b0b] bg-[#0b0b0b] text-white shadow-none"><CardContent className="relative flex flex-col gap-4 p-[22px]"><span className="absolute right-[26px] -top-5 h-[70px] w-[10px] -skew-x-[18deg] bg-accent" /><p className="relative text-[11px] font-extrabold tracking-[1px] text-[#9a9a9a]">Η ΕΠΙΛΟΓΗ ΣΟΥ</p><div className="relative flex items-center gap-2"><p className="text-[26px] font-extrabold italic">{selectedPlan?.name || "—"}</p>{selectedPlan?.isPopular && <span className="inline-flex h-6 items-center gap-1 rounded-full bg-accent px-2 text-[11px] font-extrabold text-accent-foreground">★ Δημοφιλές</span>}</div><div className="relative flex flex-col gap-[10px] border-y border-[#262626] py-[14px] text-[14px]"><p className="flex justify-between"><span className="text-[#9a9a9a]">Διάρκεια</span><b>{selectedPlan?.durationMonths === 1 ? "1 μήνας" : `${selectedPlan?.durationMonths || "—"} μήνες`}</b></p><p className="flex justify-between"><span className="text-[#9a9a9a]">Πόντοι που κερδίζεις</span><b>+{Number(activeQuote?.pointsToEarn ?? selectedPlan?.pointsReward ?? 0).toLocaleString("el-GR")}</b></p></div><p className="relative flex items-baseline justify-between"><span className="text-[14px] text-[#bdbdbd]">Σύνολο</span><span className="text-right">{hasDiscount && <span className="mr-1.5 block text-[13px] text-[#9a9a9a] line-through">{Number(selectedPlan?.price || 0).toLocaleString("el-GR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</span>}<b className="text-[30px] text-accent">{amount.toLocaleString("el-GR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</b></span></p></CardContent></Card><Card className="rounded-[20px] border-border shadow-none"><CardContent className="p-5"><h3 className="text-[15px] font-extrabold">Πότε ξεκινάς</h3><PaymentActivationInfo paymentOptions={paymentOptions} /></CardContent></Card></aside>
     </section>
   );
 }

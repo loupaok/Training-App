@@ -130,7 +130,10 @@ async function buildSnapshot(connection, payment, business, settings) {
     client: { id: payment.client_id, name: client?.full_name || null, email: client?.email || null,
       phone: client?.phone || null, city: client?.city || null, vatNumber: null },
     payment: { id: payment.id, amountCents: toCents(payment.amount), currency: payment.currency || 'EUR',
-      method: payment.method || 'other', paidAt: payment.paid_at || null, referenceNumber: payment.reference_number || null },
+      method: payment.method || 'other', paidAt: payment.paid_at || null, referenceNumber: payment.reference_number || null,
+      originalAmountCents: payment.original_amount_cents != null ? Number(payment.original_amount_cents) : null,
+      discountAmountCents: payment.discount_amount_cents != null ? Number(payment.discount_amount_cents) : null,
+      discountLabel: payment.offer_name || payment.coupon_code || null },
     subscription: { id: payment.subscription_id || null,
       packageName: payment.package_name_snapshot || payment.plan_name || 'Συνδρομή coaching',
       durationMonths: payment.duration_months ? Number(payment.duration_months) : null,
@@ -154,8 +157,12 @@ export async function issueReceipt(paymentId) {
     const [[existing]] = await connection.query('SELECT id, number, status, version FROM receipts WHERE payment_id = ? FOR UPDATE', [paymentId]);
     if (existing) { await connection.commit(); return { ...existing, created: false }; }
     const [[payment]] = await connection.query(
-      `SELECT p.*, s.plan_name, s.start_date, s.end_date FROM payments p
-       LEFT JOIN subscriptions s ON s.id = p.subscription_id WHERE p.id = ? FOR UPDATE`, [paymentId]);
+      `SELECT p.*, s.plan_name, s.start_date, s.end_date, o.name AS offer_name, pc.code AS coupon_code
+       FROM payments p
+       LEFT JOIN subscriptions s ON s.id = p.subscription_id
+       LEFT JOIN offers o ON o.id = p.offer_id
+       LEFT JOIN promo_coupons pc ON pc.id = p.coupon_id
+       WHERE p.id = ? FOR UPDATE`, [paymentId]);
     if (!payment) throw new Error(`Payment ${paymentId} was not found`);
     if (!canIssueReceiptForPayment(payment.status)) { await connection.commit(); return { created: false, skipped: true, reason: `payment_status_${payment.status}` }; }
     const [[yearRow]] = await connection.query(isPostgres ? 'SELECT EXTRACT(YEAR FROM CURRENT_DATE)::int AS year' : 'SELECT YEAR(CURDATE()) AS year');

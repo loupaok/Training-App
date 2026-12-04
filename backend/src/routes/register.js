@@ -300,6 +300,38 @@ router.post('/check-email', requirePublicRegistrationAccess, [body('email').isEm
   }
 });
 
+// Live price preview for the registration wizard's package/payment steps —
+// unauthenticated (the registrant has no account yet). Never trust a price
+// computed on the client; /register recomputes the same quote server-side.
+router.post('/register/quote', [
+  body('packageId').isInt({ min: 1 }),
+  body('durationMonths').isInt({ min: 1 }),
+  body('couponCode').optional({ nullable: true }).isString().isLength({ max: 64 }),
+  body('email').optional({ nullable: true }).isEmail(),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ message: 'Μη έγκυρο αίτημα τιμής.' });
+  const connection = await pool.getConnection();
+  try {
+    const { getPrice } = await import('../lib/pricing.js');
+    const quote = await getPrice(connection, {
+      clientId: null,
+      email: req.body.email || null,
+      packageId: Number(req.body.packageId),
+      months: Number(req.body.durationMonths),
+      couponCode: req.body.couponCode || null,
+    });
+    if (!quote) return res.status(400).json({ message: 'Μη έγκυρο πακέτο ή διάρκεια.' });
+    if (req.body.couponCode && quote.couponError) return res.status(400).json({ message: quote.couponError });
+    res.json(quote);
+  } catch (error) {
+    console.error('Registration quote failed:', error);
+    res.status(500).json({ message: 'Server error' });
+  } finally {
+    connection.release();
+  }
+});
+
 router.get('/bank-details', async (_req, res) => {
   let connection;
   try {
@@ -776,8 +808,8 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
 
     const referenceNumber = `REG-${String(userId).padStart(4, '0')}-${Date.now().toString().slice(-4)}`;
     const [paymentResult] = await connection.query(
-      `INSERT INTO payments (client_id, coach_id, subscription_id, amount, currency, method, status, reference_number, notes, package_id, duration_months, price_cents, package_name_snapshot, features_snapshot)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)${isPostgres ? ' RETURNING id' : ''}`,
+      `INSERT INTO payments (client_id, coach_id, subscription_id, amount, currency, method, status, reference_number, notes, package_id, duration_months, price_cents, package_name_snapshot, features_snapshot, original_amount_cents, discount_amount_cents, offer_id, coupon_id)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)${isPostgres ? ' RETURNING id' : ''}`,
       [
         userId,
         coachId,
@@ -792,8 +824,25 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
         packageQuote?.priceCents || null,
         packageQuote?.package.name || null,
         packageQuote ? JSON.stringify(packageQuote.features) : null,
+        priceQuote?.originalCents ?? null,
+        priceQuote?.discountCents || null,
+        priceQuote?.appliedOfferId || null,
+        priceQuote?.appliedCouponId || null,
       ]
     );
+
+    if (priceQuote?.appliedOfferId && priceQuote.offer?.maxRedemptions !== null && priceQuote.offer?.maxRedemptions !== undefined) {
+      const { createOfferReservation, holdMinutesForMethod } = await import('../lib/offer-reservations.js');
+      await createOfferReservation(connection, {
+        offerId: priceQuote.appliedOfferId,
+        clientId: null,
+        email,
+        packageId: Number(packageId),
+        durationMonths: Number(durationMonths),
+        paymentId: paymentResult.insertId,
+        holdMinutes: holdMinutesForMethod(paymentMethod),
+      });
+    }
 
     await logClientActivity(connection, {
       clientId: userId,

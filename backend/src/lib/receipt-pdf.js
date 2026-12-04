@@ -94,9 +94,21 @@ export async function generateReceiptPdf(receipt) {
 
   doc.moveTo(left, y).lineTo(right, y).strokeColor('#e6e6e2').lineWidth(1).stroke();
   y += 18;
+
+  const hasDiscount = Number(payment.discountAmountCents) > 0;
+  if (hasDiscount) {
+    doc.font('Noto').fillColor('#6a6a6a').fontSize(10.5)
+      .text(euro(payment.originalAmountCents, payment.currency), left, y, { width: right - left, align: 'right', strike: true });
+    y = doc.y + 3;
+    const label = payment.discountLabel ? ` · ${payment.discountLabel}` : '';
+    doc.font('Noto').fillColor('#1f7a4d').fontSize(10.5)
+      .text(`Έκπτωση${label}: −${euro(payment.discountAmountCents, payment.currency)}`, left, y, { width: right - left, align: 'right' });
+    y = doc.y + 10;
+  }
+
   doc.font('Noto-Bold').fillColor('#0b0b0b').fontSize(11).text('Σύνολο', left, y);
   doc.font('Noto-Bold').fontSize(24).text(euro(payment.amountCents, payment.currency), left, y - 7, { width: right - left, align: 'right' });
-  y += 48;
+  y += hasDiscount ? 54 : 48;
 
   if (settings.showPoints && Number(snapshot?.pointsAwarded || 0) > 0) {
     doc.font('Noto').fillColor('#0b0b0b').fontSize(10.5)

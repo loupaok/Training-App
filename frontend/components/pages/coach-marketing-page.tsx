@@ -32,6 +32,8 @@ import { api } from "@/lib/api/client";
 type DiscountType = "percent" | "fixed";
 type Audience = "all" | "new" | "existing" | "client";
 
+type OfferAudience = "all" | "new" | "existing";
+
 type Offer = {
   id: number;
   name: string;
@@ -42,6 +44,13 @@ type Offer = {
   endsAt: string | null;
   packageIds: number[];
   durationMonths: number[];
+  audience: OfferAudience;
+  maxRedemptions: number | null;
+  redemptionsCount: number;
+  stackWithCoupons: boolean;
+  notifyClients: boolean;
+  showCountdown: boolean;
+  closeRegistrationsOnEnd: boolean;
   isActive: boolean;
 };
 
@@ -88,6 +97,12 @@ type OfferDraft = {
   endsAt: string;
   packageIds: number[];
   durationMonths: number[];
+  audience: OfferAudience;
+  maxRedemptions: string;
+  stackWithCoupons: boolean;
+  notifyClients: boolean;
+  showCountdown: boolean;
+  closeRegistrationsOnEnd: boolean;
   isActive: boolean;
 };
 
@@ -117,8 +132,30 @@ const AUDIENCE_LABEL: Record<Audience, string> = {
   client: "Συγκεκριμένος πελάτης",
 };
 
+const OFFER_AUDIENCE_LABEL: Record<OfferAudience, string> = {
+  all: "Όλους",
+  new: "Νέους πελάτες",
+  existing: "Υπάρχοντες πελάτες",
+};
+
 function blankOffer(): OfferDraft {
-  return { name: "", description: "", discountType: "percent", discountValue: "10", startsAt: "", endsAt: "", packageIds: [], durationMonths: [], isActive: true };
+  return {
+    name: "",
+    description: "",
+    discountType: "percent",
+    discountValue: "10",
+    startsAt: "",
+    endsAt: "",
+    packageIds: [],
+    durationMonths: [],
+    audience: "all",
+    maxRedemptions: "",
+    stackWithCoupons: false,
+    notifyClients: true,
+    showCountdown: true,
+    closeRegistrationsOnEnd: true,
+    isActive: true,
+  };
 }
 
 function blankCoupon(): CouponDraft {
@@ -152,6 +189,12 @@ function offerToDraft(offer: Offer): OfferDraft {
     endsAt: offer.endsAt ? offer.endsAt.slice(0, 10) : "",
     packageIds: offer.packageIds,
     durationMonths: offer.durationMonths,
+    audience: offer.audience,
+    maxRedemptions: offer.maxRedemptions ? String(offer.maxRedemptions) : "",
+    stackWithCoupons: offer.stackWithCoupons,
+    notifyClients: offer.notifyClients,
+    showCountdown: offer.showCountdown,
+    closeRegistrationsOnEnd: offer.closeRegistrationsOnEnd,
     isActive: offer.isActive,
   };
 }
@@ -385,6 +428,7 @@ function CoachMarketingContent() {
     if (draft.startsAt && draft.endsAt && new Date(draft.endsAt) <= new Date(draft.startsAt)) return "Η λήξη πρέπει να είναι μετά την έναρξη.";
     if (!draft.packageIds.length) return "Επίλεξε τουλάχιστον ένα πακέτο.";
     if (!draft.durationMonths.length) return "Επίλεξε τουλάχιστον μία διάρκεια.";
+    if (draft.maxRedemptions.trim() && !(Number(draft.maxRedemptions) > 0)) return "Ο αριθμός θέσεων πρέπει να είναι μεγαλύτερος από 0.";
     return null;
   }
 
@@ -406,6 +450,12 @@ function CoachMarketingContent() {
         endsAt: offerDraft.endsAt || null,
         packageIds: offerDraft.packageIds,
         durationMonths: offerDraft.durationMonths,
+        audience: offerDraft.audience,
+        maxRedemptions: offerDraft.maxRedemptions.trim() ? Number(offerDraft.maxRedemptions) : null,
+        stackWithCoupons: offerDraft.stackWithCoupons,
+        notifyClients: offerDraft.notifyClients,
+        showCountdown: offerDraft.showCountdown,
+        closeRegistrationsOnEnd: offerDraft.closeRegistrationsOnEnd,
         isActive: offerDraft.isActive,
       };
       if (offerDraft.id) {
@@ -710,6 +760,37 @@ function CoachMarketingContent() {
                   onToggle={(months) => setOfferDraft({ ...offerDraft, durationMonths: offerDraft.durationMonths.includes(months) ? offerDraft.durationMonths.filter((item) => item !== months) : [...offerDraft.durationMonths, months] })}
                 />
               </div>
+              <Label className="space-y-1.5 text-[13px] font-extrabold">
+                Κοινό
+                <Select value={offerDraft.audience} onValueChange={(value) => value && setOfferDraft({ ...offerDraft, audience: value as OfferAudience })}>
+                  <SelectTrigger className="h-12 w-full rounded-[14px] bg-muted"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(OFFER_AUDIENCE_LABEL) as OfferAudience[]).map((value) => (
+                      <SelectItem key={value} value={value}>{OFFER_AUDIENCE_LABEL[value]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Label>
+              <Label className="space-y-1.5 text-[13px] font-extrabold">
+                Μόνο οι πρώτοι [Ν] πελάτες
+                <Input type="number" min="1" value={offerDraft.maxRedemptions} onChange={(event) => setOfferDraft({ ...offerDraft, maxRedemptions: event.target.value })} placeholder="χωρίς όριο" />
+              </Label>
+              <label className="flex items-center justify-between rounded-[14px] bg-muted p-3 text-[13px] font-extrabold">
+                Συνδυάζεται με κουπόνια
+                <Switch checked={offerDraft.stackWithCoupons} onCheckedChange={(value) => setOfferDraft({ ...offerDraft, stackWithCoupons: value })} />
+              </label>
+              <label className="flex items-center justify-between rounded-[14px] bg-muted p-3 text-[13px] font-extrabold">
+                Αντίστροφη μέτρηση στο site
+                <Switch checked={offerDraft.showCountdown} onCheckedChange={(value) => setOfferDraft({ ...offerDraft, showCountdown: value })} />
+              </label>
+              <label className="flex items-center justify-between rounded-[14px] bg-muted p-3 text-[13px] font-extrabold">
+                Ειδοποίηση πελατών όταν ξεκινά
+                <Switch checked={offerDraft.notifyClients} onCheckedChange={(value) => setOfferDraft({ ...offerDraft, notifyClients: value })} />
+              </label>
+              <label className="flex items-center justify-between rounded-[14px] bg-muted p-3 text-[13px] font-extrabold">
+                Κλείσιμο εγγραφών στη λήξη
+                <Switch checked={offerDraft.closeRegistrationsOnEnd} onCheckedChange={(value) => setOfferDraft({ ...offerDraft, closeRegistrationsOnEnd: value })} />
+              </label>
               <label className="flex items-center justify-between rounded-[14px] bg-muted p-3 text-[13px] font-extrabold">
                 Ενεργή προσφορά
                 <Switch checked={offerDraft.isActive} onCheckedChange={(value) => setOfferDraft({ ...offerDraft, isActive: value })} />
@@ -888,6 +969,7 @@ function OfferRow({
         <p className="truncate text-[14px] font-extrabold">{offer.name}</p>
         <p className="truncate text-[12px] text-muted-foreground">
           {offer.packageIds.map((id) => packageName(id)).join(", ")} · {offer.durationMonths.map((m) => durationLabel(m)).join(", ")}
+          {offer.maxRedemptions !== null ? ` · ${offer.redemptionsCount}/${offer.maxRedemptions} θέσεις` : ""}
         </p>
       </div>
       <span className="text-[13px] font-extrabold">{offer.discountType === "percent" ? `${offer.discountValue}%` : `${offer.discountValue.toFixed(2)}€`}</span>

@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Card,
@@ -144,6 +145,36 @@ type PaymentSettings = {
   paymentNote?: string;
   bankAccounts: BankAccount[];
 };
+type PriceQuoteOffer = {
+  id: number;
+  name: string;
+  discountType: "percent" | "fixed";
+  discountValueCents: number;
+  endsAt: string | null;
+  showCountdown: boolean;
+  maxRedemptions: number | null;
+  seatsRemaining: number | null;
+};
+type PriceQuoteCoupon = {
+  id: number;
+  code: string;
+  discountType: "percent" | "fixed";
+  discountValueCents: number;
+};
+type PriceQuote = {
+  package: { id: number; name: string };
+  duration: { months: number };
+  originalCents: number;
+  finalCents: number;
+  discountCents: number;
+  pointsToEarn: number;
+  offer: PriceQuoteOffer | null;
+  offerApplied: boolean;
+  coupon: PriceQuoteCoupon | null;
+  couponApplied: boolean;
+  couponError: string | null;
+  message: string | null;
+};
 
 const dateFormat = new Intl.DateTimeFormat("el-GR", {
   day: "numeric",
@@ -201,6 +232,16 @@ function paymentStatusLabel(payment: Payment) {
   return paymentStatuses[payment.status] || payment.status;
 }
 
+function offerCountdownLabel(endsAt: string | null): string | null {
+  if (!endsAt) return null;
+  const remainingMs = new Date(endsAt).getTime() - Date.now();
+  if (remainingMs <= 0) return null;
+  const hours = Math.ceil(remainingMs / 3600000);
+  if (hours < 24) return `Λήγει σε ${hours} ${hours === 1 ? "ώρα" : "ώρες"}`;
+  const days = Math.ceil(hours / 24);
+  return `Λήγει σε ${days} ${days === 1 ? "ημέρα" : "ημέρες"}`;
+}
+
 function ClientBillingModernContent() {
   const { user, logout } = useAuth();
   const plansRef = useRef<HTMLElement>(null);
@@ -224,6 +265,10 @@ function ClientBillingModernContent() {
     "bank_transfer" | "stripe_card" | "paypal" | "cash"
   >("bank_transfer");
   const [paymentIntent, setPaymentIntent] = useState<"renew" | "change" | null>(null);
+  const [couponCode, setCouponCode] = useState("");
+  const [quote, setQuote] = useState<PriceQuote | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [couponError, setCouponError] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [cancellingPayment, setCancellingPayment] = useState(false);
@@ -400,6 +445,39 @@ function ClientBillingModernContent() {
     : 0;
   const progress = Math.min(100, Math.max(0, (elapsedDays / totalDays) * 100));
 
+  const fetchQuote = async (packageId: number, durationMonths: number, code: string) => {
+    setQuoteLoading(true);
+    setCouponError("");
+    try {
+      const result = await api.post<PriceQuote>("/clients/me/billing/quote", {
+        packageId,
+        durationMonths,
+        couponCode: code.trim() || undefined,
+      });
+      setQuote(result);
+      if (code.trim() && result.couponError) setCouponError(result.couponError);
+    } catch (quoteErr) {
+      setQuote(null);
+      setCouponError(quoteErr instanceof Error ? quoteErr.message : "Δεν ήταν δυνατός ο υπολογισμός τιμής.");
+    } finally {
+      setQuoteLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!plan?.id) {
+      setQuote(null);
+      return;
+    }
+    void fetchQuote(Number(plan.id), selectedDurationMonths, couponCode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plan?.id, selectedDurationMonths]);
+
+  const applyCoupon = () => {
+    if (!plan?.id) return;
+    void fetchQuote(Number(plan.id), selectedDurationMonths, couponCode);
+  };
+
   const beginPayment = async (
     privacyPolicyAccepted: boolean,
     bankTransfer?: { proof?: File | null; note?: string },
@@ -415,6 +493,7 @@ function ClientBillingModernContent() {
         paymentMethod,
         privacyPolicyAccepted,
         note: bankTransfer?.note?.trim() || undefined,
+        couponCode: couponCode.trim() || undefined,
       });
       if (paymentMethod === "stripe_card") {
         const checkout = await api.post<{ checkoutUrl: string }>(`/clients/me/billing/${payment.paymentId}/stripe-checkout`, {});
@@ -439,6 +518,8 @@ function ClientBillingModernContent() {
         "Η πληρωμή καταχωρήθηκε και αναμένει επιβεβαίωση από τον coach.",
       );
       setPaymentIntent(null);
+      setCouponCode("");
+      setQuote(null);
       await load();
     } catch (submitError) {
       setError(
@@ -588,7 +669,7 @@ function ClientBillingModernContent() {
                 paymentSettings={paymentSettings}
                 onRenew={() => selectForRenewal(activePlanSlug)}
                 onChangePlan={openPlans}
-                renewalSlot={<RenewalForm sectionRef={paymentRef} intent={paymentIntent} plans={plans} paymentSettings={paymentSettings} bankDetails={bankDetails} selectedPlan={selectedPlan} onPlanChange={setSelectedPlan} paymentMethod={paymentMethod} onMethodChange={setPaymentMethod} saving={saving} onSubmit={(accepted, bankTransfer) => void beginPayment(accepted, bankTransfer)} onCopyIban={(iban) => void copyIban(iban)} hidePlanPicker />}
+                renewalSlot={<RenewalForm sectionRef={paymentRef} intent={paymentIntent} plans={plans} paymentSettings={paymentSettings} bankDetails={bankDetails} selectedPlan={selectedPlan} onPlanChange={setSelectedPlan} paymentMethod={paymentMethod} onMethodChange={setPaymentMethod} saving={saving} onSubmit={(accepted, bankTransfer) => void beginPayment(accepted, bankTransfer)} onCopyIban={(iban) => void copyIban(iban)} hidePlanPicker quote={quote} quoteLoading={quoteLoading} couponCode={couponCode} onCouponCodeChange={setCouponCode} onApplyCoupon={applyCoupon} couponError={couponError} />}
               />
             ) : (
               <ExpiredSubscription
@@ -632,6 +713,12 @@ function ClientBillingModernContent() {
                 saving={saving}
                 onSubmit={(accepted, bankTransfer) => void beginPayment(accepted, bankTransfer)}
                 onCopyIban={(iban) => void copyIban(iban)}
+                quote={quote}
+                quoteLoading={quoteLoading}
+                couponCode={couponCode}
+                onCouponCodeChange={setCouponCode}
+                onApplyCoupon={applyCoupon}
+                couponError={couponError}
               />
             )}
             <PaymentHistory
@@ -1314,6 +1401,12 @@ function RenewalForm({
   onSubmit,
   onCopyIban,
   hidePlanPicker = false,
+  quote,
+  quoteLoading,
+  couponCode,
+  onCouponCodeChange,
+  onApplyCoupon,
+  couponError,
 }: {
   sectionRef?: React.RefObject<HTMLDivElement | null>;
   intent: "renew" | "change" | null;
@@ -1331,6 +1424,12 @@ function RenewalForm({
   ) => void;
   onCopyIban: (iban?: string) => void;
   hidePlanPicker?: boolean;
+  quote?: PriceQuote | null;
+  quoteLoading?: boolean;
+  couponCode?: string;
+  onCouponCodeChange?: (value: string) => void;
+  onApplyCoupon?: () => void;
+  couponError?: string;
 }) {
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
   const [bankDialogOpen, setBankDialogOpen] = useState(false);
@@ -1371,6 +1470,11 @@ function RenewalForm({
       icon: CreditCard,
     },
   ].filter((method) => method.enabled);
+  const quoteMatches = Boolean(quote && selected && quote.package.id === Number(selected.id));
+  const activeQuote = quoteMatches ? quote : null;
+  const displayAmountCents = activeQuote ? activeQuote.finalCents : selected ? Math.round(Number(selected.price) * 100 || 0) : 0;
+  const hasDiscount = Boolean(activeQuote && activeQuote.discountCents > 0);
+  const liveOffer = activeQuote?.offer || null;
   return (
     <div ref={sectionRef} className="scroll-mt-6">
     <Card className="rounded-[20px] border-border bg-card shadow-none transition-[box-shadow,border-color] duration-300 data-[intent=true]:border-foreground data-[intent=true]:ring-4 data-[intent=true]:ring-accent/25" data-intent={intent ? "true" : undefined}>
@@ -1379,10 +1483,49 @@ function RenewalForm({
           <CardTitle className="text-[16px] font-extrabold">Πληρωμή ανανέωσης</CardTitle>
           <CardDescription className="mt-1 text-[12px]">Διάλεξε πώς θέλεις να πληρώσεις</CardDescription>
         </div>
-        {selected && <p className="shrink-0 text-sm text-muted-foreground"><span className="font-semibold text-foreground">{selected.name}</span> · <b className="text-[16px] text-foreground">{money(selected.price, selected.currency)}</b><span className="ml-2 inline-flex rounded-full bg-[var(--sp-lime-soft)] px-2 py-1 text-[11px] font-extrabold text-foreground">+{Number(selected.pointsReward || 0).toLocaleString("el-GR")} πόντοι</span></p>}
+        {selected && (
+          <p className="shrink-0 text-right text-sm text-muted-foreground">
+            <span className="font-semibold text-foreground">{selected.name}</span> ·{" "}
+            {hasDiscount && <span className="mr-1.5 text-muted-foreground line-through">{money(selected.price, selected.currency)}</span>}
+            <b className="text-[16px] text-foreground">{money(displayAmountCents / 100, selected.currency)}</b>
+            <span className="ml-2 inline-flex rounded-full bg-[var(--sp-lime-soft)] px-2 py-1 text-[11px] font-extrabold text-foreground">+{Number(activeQuote?.pointsToEarn ?? selected.pointsReward ?? 0).toLocaleString("el-GR")} πόντοι</span>
+          </p>
+        )}
       </CardHeader>
       <CardContent className="space-y-5 p-5 pt-2 sm:p-6 sm:pt-2">
         {selected && intent && <div aria-live="polite" className="flex items-center gap-2 rounded-[12px] bg-[color:var(--sp-lime-soft)] px-3 py-2.5 text-[13px] font-bold text-foreground"><span className="grid h-5 w-5 place-items-center rounded-full bg-accent text-accent-foreground"><Check className="h-3.5 w-3.5" /></span>{intent === "change" ? `Επιλέχθηκε το ${selected.name}. Διάλεξε τρόπο πληρωμής.` : `Ανανέωση του ${selected.name}. Διάλεξε τρόπο πληρωμής.`}</div>}
+        {liveOffer && (
+          <div className="flex flex-wrap items-center gap-2 rounded-[12px] border border-accent/40 bg-accent/10 px-3 py-2.5 text-[13px] font-bold text-foreground">
+            <Badge className="h-6 rounded-full bg-accent px-2.5 text-[11px] font-extrabold text-accent-foreground">Προσφορά</Badge>
+            <span>{liveOffer.name}</span>
+            {liveOffer.showCountdown && offerCountdownLabel(liveOffer.endsAt) && <span className="text-muted-foreground">· {offerCountdownLabel(liveOffer.endsAt)}</span>}
+            {liveOffer.seatsRemaining !== null && liveOffer.seatsRemaining <= 5 && (
+              <span className="ml-auto rounded-full bg-destructive/10 px-2 py-1 text-[11px] font-extrabold text-destructive">Μένουν {liveOffer.seatsRemaining} θέσεις</span>
+            )}
+          </div>
+        )}
+        <div className="space-y-1.5">
+          <p className="text-[13px] font-extrabold">Κουπόνι</p>
+          <div className="flex gap-2">
+            <Input
+              value={couponCode || ""}
+              onChange={(event) => onCouponCodeChange?.(event.target.value.toUpperCase())}
+              placeholder="π.χ. WELCOME10"
+              className="h-11 flex-1 rounded-[12px] font-mono"
+            />
+            <Button type="button" variant="outline" className="h-11 rounded-[12px] px-4 font-bold" disabled={quoteLoading} onClick={() => onApplyCoupon?.()}>
+              Εφαρμογή
+            </Button>
+          </div>
+          {couponError && <p className="text-[12px] font-semibold text-destructive">{couponError}</p>}
+          {activeQuote?.message && <p className="text-[12px] font-semibold text-muted-foreground">{activeQuote.message}</p>}
+          {hasDiscount && activeQuote && (
+            <p className="text-[12px] font-semibold text-[#3f6b00] dark:text-accent">
+              Εξοικονόμηση {money(activeQuote.discountCents / 100, selected?.currency)}
+              {activeQuote.couponApplied && activeQuote.coupon ? ` με το κουπόνι ${activeQuote.coupon.code}` : activeQuote.offerApplied && activeQuote.offer ? ` με την προσφορά «${activeQuote.offer.name}»` : ""}
+            </p>
+          )}
+        </div>
         {!hidePlanPicker && <div className="grid gap-3 md:grid-cols-3">
           {plans.map((plan) => (
             <button
@@ -1419,13 +1562,14 @@ function RenewalForm({
         <PaymentMethodDetails
           method={paymentMethod}
           selected={selected}
+          amountCents={displayAmountCents}
           bankAccount={bankAccount}
           bankAccounts={bankAccounts}
           paymentReference={paymentSettings.paymentReference}
           paymentNote={paymentSettings.paymentNote}
           onCopyIban={onCopyIban}
           saving={saving}
-          disabled={!selectedPlan || !methods.length || !privacyAccepted}
+          disabled={!selectedPlan || !methods.length || !privacyAccepted || Boolean(quoteLoading)}
           onSubmit={() => {
             if (paymentMethod === "bank_transfer") {
               setBankDialogOpen(true);
@@ -1444,6 +1588,7 @@ function RenewalForm({
       open={bankDialogOpen}
       onOpenChange={setBankDialogOpen}
       plan={selected}
+      amountCents={displayAmountCents}
       paymentReference={paymentSettings.paymentReference}
       saving={saving}
       onConfirm={(bankTransfer) => onSubmit(privacyAccepted, bankTransfer)}
@@ -1456,6 +1601,7 @@ function BankTransferDialog({
   open,
   onOpenChange,
   plan,
+  amountCents,
   paymentReference,
   saving,
   onConfirm,
@@ -1463,6 +1609,7 @@ function BankTransferDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   plan?: PricingPlan;
+  amountCents?: number;
   paymentReference?: string;
   saving: boolean;
   onConfirm: (bankTransfer: { proof?: File | null; note?: string }) => void;
@@ -1502,7 +1649,7 @@ function BankTransferDialog({
 
         <div className="rounded-[14px] bg-muted px-3.5 py-2">
           <DialogSummaryRow label="Πλάνο" value={plan ? `${plan.name}${plan.period ? ` · ${plan.period}` : ""}` : "—"} />
-          <DialogSummaryRow label="Ποσό" value={plan ? money(plan.price, plan.currency) : "—"} />
+          <DialogSummaryRow label="Ποσό" value={plan ? money(amountCents != null ? amountCents / 100 : plan.price, plan.currency) : "—"} />
           <DialogSummaryRow label="Αιτιολογία" value={paymentReference || "Ονοματεπώνυμο + πλάνο"} />
         </div>
 
@@ -1540,6 +1687,7 @@ function DialogSummaryRow({ label, value }: { label: string; value: string }) {
 function PaymentMethodDetails({
   method,
   selected,
+  amountCents,
   bankAccount,
   bankAccounts,
   paymentReference,
@@ -1551,6 +1699,7 @@ function PaymentMethodDetails({
 }: {
   method: "bank_transfer" | "stripe_card" | "paypal" | "cash";
   selected?: PricingPlan;
+  amountCents?: number;
   bankAccount: BankDetails | null;
   bankAccounts: BankDetails[];
   paymentReference?: string;
@@ -1560,7 +1709,7 @@ function PaymentMethodDetails({
   disabled: boolean;
   onSubmit: () => void;
 }) {
-  const amount = selected ? money(selected.price, selected.currency) : "";
+  const amount = selected ? money(amountCents != null ? amountCents / 100 : selected.price, selected.currency) : "";
   const isOnline = method === "stripe_card" || method === "paypal";
   const actionLabel = saving
     ? "Μετάβαση στην πληρωμή..."
