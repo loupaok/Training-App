@@ -781,7 +781,7 @@ function CoachMarketingContent() {
               </div>
               <Label className="space-y-1.5 text-[13px] font-extrabold">
                 Κοινό
-                <Select value={offerDraft.audience} onValueChange={(value) => value && setOfferDraft({ ...offerDraft, audience: value as OfferAudience })}>
+                <Select items={(Object.keys(OFFER_AUDIENCE_LABEL) as OfferAudience[]).map((value) => ({ value, label: OFFER_AUDIENCE_LABEL[value] }))} value={offerDraft.audience} onValueChange={(value) => value && setOfferDraft({ ...offerDraft, audience: value as OfferAudience })}>
                   <SelectTrigger className="h-12 w-full rounded-[14px] bg-muted"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {(Object.keys(OFFER_AUDIENCE_LABEL) as OfferAudience[]).map((value) => (
@@ -880,7 +880,7 @@ function CoachMarketingContent() {
               </div>
               <Label className="space-y-1.5 text-[13px] font-extrabold">
                 Κοινό
-                <Select value={couponDraft.audience} onValueChange={(value) => value && setCouponDraft({ ...couponDraft, audience: value as Audience })}>
+                <Select items={(Object.keys(AUDIENCE_LABEL) as Audience[]).map((value) => ({ value, label: AUDIENCE_LABEL[value] }))} value={couponDraft.audience} onValueChange={(value) => value && setCouponDraft({ ...couponDraft, audience: value as Audience })}>
                   <SelectTrigger className="h-12 w-full rounded-[14px] bg-muted"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {(Object.keys(AUDIENCE_LABEL) as Audience[]).map((value) => (
