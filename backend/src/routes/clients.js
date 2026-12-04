@@ -18,6 +18,7 @@ import { ensureClientActivityLogSchema, logActivity, logClientActivity } from '.
 import { supplementDetail } from '../lib/plan-activity.js';
 import { ensureQuestionnaireSchema, syncUpdateDayQuestionnaireAnswer } from './questionnaire.js';
 import { awardPoints } from './points.js';
+import { deleteProfilePhotoFile } from '../lib/profile-photo.js';
 import { ensureDiscordSchema } from './discord.js';
 import { addRole, getActiveRoleId, removeRole } from '../lib/discord.js';
 import { optimizeUploadedImage, optimizeUploadedImages } from '../utils/image-optimization.js';
@@ -677,6 +678,7 @@ export async function getDefaultCoachId(connection) {
 }
 
 async function ensureMediaTable(connection) {
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS media_folders (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1694,15 +1696,21 @@ router.post('/me/profile-photo', authorizeRole(['client']), (req, res, next) => 
 
   try {
     const folderId = await ensureProfilePhotoFolder(connection);
+    const [[existing]] = await connection.query('SELECT profile_photo FROM users WHERE id = ?', [req.user.id]);
 
     await connection.beginTransaction();
     await connection.query('UPDATE users SET profile_photo = ? WHERE id = ?', [url, req.user.id]);
+    if (existing?.profile_photo) {
+      await connection.query("DELETE FROM media_assets WHERE url = ? AND source = 'profile_photo'", [existing.profile_photo]);
+    }
     await connection.query(
-      'INSERT INTO media_assets (title, asset_type, url, source, folder_id) VALUES (?, "photo", ?, "profile_photo", ?)',
+      "INSERT INTO media_assets (title, asset_type, url, source, folder_id) VALUES (?, 'photo', ?, 'profile_photo', ?)",
       [`Profile photo - client ${req.user.id}`, url, folderId]
     );
     await connection.commit();
     connection.release();
+
+    if (existing?.profile_photo) deleteProfilePhotoFile(existing.profile_photo);
 
     res.status(201).json({ message: 'Profile photo uploaded', profilePhoto: url });
   } catch (error) {
@@ -1713,13 +1721,21 @@ router.post('/me/profile-photo', authorizeRole(['client']), (req, res, next) => 
   }
 });
 
-// DELETE /clients/me/profile-photo — remove profile photo from user and return to default avatar
+// DELETE /clients/me/profile-photo — remove profile photo from user, delete
+// the file from uploads/media and its Media Library entry, return to default avatar
 router.delete('/me/profile-photo', authorizeRole(['client']), async (req, res) => {
   const connection = await pool.getConnection();
 
   try {
+    const [[existing]] = await connection.query('SELECT profile_photo FROM users WHERE id = ?', [req.user.id]);
     await connection.query('UPDATE users SET profile_photo = NULL WHERE id = ?', [req.user.id]);
+    if (existing?.profile_photo) {
+      await connection.query("DELETE FROM media_assets WHERE url = ? AND source = 'profile_photo'", [existing.profile_photo]);
+    }
     connection.release();
+
+    if (existing?.profile_photo) deleteProfilePhotoFile(existing.profile_photo);
+
     res.json({ message: 'Profile photo removed', profilePhoto: null });
   } catch (error) {
     connection.release();

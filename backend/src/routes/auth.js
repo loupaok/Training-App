@@ -14,6 +14,7 @@ import { sendMail, getEmailTemplate } from '../lib/mailer.js';
 import { passwordResetEmail } from '../lib/email-templates.js';
 import { getStaffLoginSettings, normalizeStaffLoginSlug } from '../lib/staff-login-settings.js';
 import { getRegistrationAccessSettings, isEmailAllowedToRegister } from '../lib/registration-access-settings.js';
+import { ensureProfilePhotoFolder, deleteProfilePhotoFile } from '../lib/profile-photo.js';
 
 const router = express.Router();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -660,7 +661,19 @@ router.post('/profile-photo', authenticateToken, (req, res, next) => {
 
   try {
     await ensureAuthSchema(connection);
+    const folderId = await ensureProfilePhotoFolder(connection);
+    const [[existing]] = await connection.query('SELECT profile_photo FROM users WHERE id = ?', [req.user.id]);
+
+    await connection.beginTransaction();
     await connection.query('UPDATE users SET profile_photo = ? WHERE id = ?', [url, req.user.id]);
+    if (existing?.profile_photo) {
+      await connection.query("DELETE FROM media_assets WHERE url = ? AND source = 'profile_photo'", [existing.profile_photo]);
+    }
+    await connection.query(
+      "INSERT INTO media_assets (title, asset_type, url, source, folder_id) VALUES (?, 'photo', ?, 'profile_photo', ?)",
+      [`Profile photo - user ${req.user.id}`, url, folderId]
+    );
+    await connection.commit();
 
     const [rows] = await connection.query(
       `SELECT id, email, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions, push_enabled, font_size
@@ -677,7 +690,43 @@ router.post('/profile-photo', authenticateToken, (req, res, next) => {
     const onboardingCompleted = await getOnboardingCompleted(connection, rows[0].id, rows[0].role);
     connection.release();
 
+    if (existing?.profile_photo) deleteProfilePhotoFile(existing.profile_photo);
+
     res.json({ user: buildUserResponse(rows[0], onboardingCompleted) });
+  } catch (error) {
+    await connection.rollback();
+    connection.release();
+    console.error(error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// DELETE /auth/profile-photo — any authenticated role can remove their own
+// avatar: deletes the file from uploads/media, its Media Library entry, and
+// clears the user's profile_photo column, so nothing orphaned is left behind.
+router.delete('/profile-photo', authenticateToken, async (req, res) => {
+  const connection = await pool.getConnection();
+
+  try {
+    await ensureAuthSchema(connection);
+    const [[existing]] = await connection.query('SELECT profile_photo FROM users WHERE id = ?', [req.user.id]);
+    await connection.query('UPDATE users SET profile_photo = NULL WHERE id = ?', [req.user.id]);
+    if (existing?.profile_photo) {
+      await connection.query("DELETE FROM media_assets WHERE url = ? AND source = 'profile_photo'", [existing.profile_photo]);
+    }
+
+    const [rows] = await connection.query(
+      `SELECT id, email, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions, push_enabled, font_size
+       FROM users
+       WHERE id = ?`,
+      [req.user.id]
+    );
+    const onboardingCompleted = rows.length ? await getOnboardingCompleted(connection, rows[0].id, rows[0].role) : false;
+    connection.release();
+
+    if (existing?.profile_photo) deleteProfilePhotoFile(existing.profile_photo);
+
+    res.json({ user: rows.length ? buildUserResponse(rows[0], onboardingCompleted) : null });
   } catch (error) {
     connection.release();
     console.error(error);

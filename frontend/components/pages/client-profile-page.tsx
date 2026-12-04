@@ -401,16 +401,19 @@ function ClientProfileContent() {
                     <p className="mt-1 text-sm font-semibold text-slate-500 dark:text-slate-400">
                       Η εικόνα γίνεται αυτόματα τετράγωνο crop και συμπίεση πριν αποθηκευτεί.
                     </p>
+                    {currentProfilePhoto && (
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Για να βάλεις άλλη φωτογραφία, διάγραψε πρώτα την τρέχουσα.</p>
+                    )}
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-3">
                   <Button
                     type="button"
-                    disabled={uploading}
+                    disabled={uploading || Boolean(currentProfilePhoto)}
                     onClick={() => fileInputRef.current?.click()}
                     className="h-12 px-5 font-bold shadow-lg shadow-red-100 dark:shadow-none"
                   >
-                    {uploading ? "Ανέβασμα..." : "Αλλαγή φωτογραφίας"}
+                    {uploading ? "Ανέβασμα..." : "Ανέβασμα φωτογραφίας"}
                   </Button>
                   <input
                     ref={fileInputRef}

@@ -30,6 +30,7 @@ function CoachProfileContent() {
   const [form, setForm] = useState({ firstName: "", lastName: "", profileTitle: "" });
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [deletingPhoto, setDeletingPhoto] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -83,6 +84,22 @@ function CoachProfileContent() {
     }
   };
 
+  const deletePhoto = async () => {
+    setDeletingPhoto(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const data = await api.delete<{ user: AuthUser }>("/auth/profile-photo");
+      updateUser({ ...(user as AuthUser), ...data.user, profilePhoto: undefined });
+      setMessage("Η φωτογραφία προφίλ διαγράφηκε.");
+    } catch (err) {
+      setError(getErrorMessage(err, "Δεν διαγράφηκε η φωτογραφία."));
+    } finally {
+      setDeletingPhoto(false);
+    }
+  };
+
   return (
     <CoachShell title="Προφίλ" user={user} logout={logout}>
       <div className="mb-6">
@@ -116,10 +133,26 @@ function CoachProfileContent() {
               <div className="font-bold">{user?.fullName}</div>
               <div className="text-sm text-slate-500 dark:text-slate-400">{user?.email}</div>
             </div>
-            <Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-              <Camera className="h-4 w-4" />
-              {uploading ? "Ανέβασμα..." : "Αλλαγή φωτογραφίας"}
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading || Boolean(user?.profilePhoto)}
+                title={user?.profilePhoto ? "Διάγραψε πρώτα την τρέχουσα φωτογραφία" : undefined}
+              >
+                <Camera className="h-4 w-4" />
+                {uploading ? "Ανέβασμα..." : "Ανέβασμα φωτογραφίας"}
+              </Button>
+              {user?.profilePhoto && (
+                <Button type="button" variant="outline" className="text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30" onClick={() => void deletePhoto()} disabled={deletingPhoto}>
+                  {deletingPhoto ? "Διαγραφή..." : "Διαγραφή"}
+                </Button>
+              )}
+            </div>
+            {user?.profilePhoto && (
+              <p className="text-xs text-slate-500 dark:text-slate-400">Για να βάλεις άλλη φωτογραφία, διάγραψε πρώτα την τρέχουσα.</p>
+            )}
             <input ref={fileInputRef} type="file" accept="image/*" onChange={uploadPhoto} className="hidden" />
           </CardContent>
         </Card>
