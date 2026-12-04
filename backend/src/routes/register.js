@@ -916,6 +916,16 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
 
     connection.release();
 
+    // Best-effort: a brand-new registrant may have been sitting on the
+    // Brevo-only waitlist. Never let this block or fail the registration.
+    import('../lib/waitlist.js')
+      .then(async ({ removeFromWaitlistAndCountConversion }) => {
+        const waitlistConnection = await pool.getConnection();
+        try { await removeFromWaitlistAndCountConversion(waitlistConnection, email); }
+        finally { waitlistConnection.release(); }
+      })
+      .catch((error) => console.error('Waitlist conversion cleanup failed:', error.message));
+
     try {
       getEmailTemplate('registration', {
         clientName: firstName,

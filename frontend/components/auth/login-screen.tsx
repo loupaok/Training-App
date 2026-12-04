@@ -10,8 +10,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AppCopyright } from "@/components/shared/app-copyright";
+import { RegistrationClosedDialog } from "@/components/registration/registration-closed-dialog";
 import { useAuth } from "@/lib/auth/auth-context";
 import { useBranding } from "@/contexts/BrandingContext";
+import { useRegistrationAccess } from "@/hooks/use-registration-access";
 import { resolveMediaUrl } from "@/lib/media";
 import { greekCaps } from "@/lib/utils";
 
@@ -24,8 +26,10 @@ export default function LoginScreen({ staffPath }: { staffPath?: string }) {
   const [remember, setRemember] = useState(true);
   const [error, setError] = useState("");
   const [brandingVersion, setBrandingVersion] = useState<string | null>(null);
+  const [waitlistOpen, setWaitlistOpen] = useState(false);
   const { login, loading } = useAuth();
   const { branding, refreshBranding } = useBranding();
+  const { access, isClosed } = useRegistrationAccess();
   const router = useRouter();
 
   useEffect(() => {
@@ -150,12 +154,26 @@ export default function LoginScreen({ staffPath }: { staffPath?: string }) {
                   <span style={{ fontSize: "14px", fontWeight: 700 }}>Νέος στο SP Team;</span>
                   <span style={{ fontSize: "12px", color: "#6a6a6a" }}>Κλείσε δωρεάν κλήση γνωριμίας</span>
                 </div>
-                <Button asChild variant="lime" style={{ height: "38px", borderRadius: "999px", fontSize: "13px" }} className="shrink-0 px-4 font-extrabold">
-                  <Link href="/register">Ξεκίνα εδώ</Link>
-                </Button>
+                {isClosed ? (
+                  <Button type="button" variant="lime" style={{ height: "38px", borderRadius: "999px", fontSize: "13px" }} className="shrink-0 px-4 font-extrabold" onClick={() => setWaitlistOpen(true)}>Ξεκίνα εδώ</Button>
+                ) : (
+                  <Button asChild variant="lime" style={{ height: "38px", borderRadius: "999px", fontSize: "13px" }} className="shrink-0 px-4 font-extrabold">
+                    <Link href="/register">Ξεκίνα εδώ</Link>
+                  </Button>
+                )}
               </div>}
             </form>
-            {!staffPath && <p className="text-center text-sm text-[#9a9a9a] lg:hidden">Δεν έχεις λογαριασμό; <Link href="/register" className="font-extrabold text-white underline decoration-[#b0f90c] decoration-2 underline-offset-4">Ξεκίνα εδώ</Link></p>}
+            {!staffPath && (
+              <p className="text-center text-sm text-[#9a9a9a] lg:hidden">
+                Δεν έχεις λογαριασμό;{" "}
+                {isClosed ? (
+                  <button type="button" onClick={() => setWaitlistOpen(true)} className="font-extrabold text-white underline decoration-[#b0f90c] decoration-2 underline-offset-4">Ξεκίνα εδώ</button>
+                ) : (
+                  <Link href="/register" className="font-extrabold text-white underline decoration-[#b0f90c] decoration-2 underline-offset-4">Ξεκίνα εδώ</Link>
+                )}
+              </p>
+            )}
+            <RegistrationClosedDialog open={waitlistOpen} onOpenChange={setWaitlistOpen} message={access?.message} />
             <nav className="flex items-center justify-center gap-4 text-[11px] text-[#6a6a6a] lg:hidden">
               <Link href="/terms" className="hover:text-white">Όροι</Link>
               <Link href="/privacy" className="hover:text-white">Απόρρητο</Link>

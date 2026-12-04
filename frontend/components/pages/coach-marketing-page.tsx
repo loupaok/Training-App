@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Dices, Gift, LoaderCircle, Megaphone, Pencil, Percent, Plus, Tag, Ticket, Trash2, Users } from "lucide-react";
+import { Dices, ExternalLink, Gift, LoaderCircle, Megaphone, Pencil, Percent, Plus, Tag, Ticket, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { CoachShell } from "@/components/shell/coach-shell";
 import { ProtectedRoute } from "@/components/auth/protected-route";
@@ -79,6 +79,7 @@ type PackageDuration = { id: number; months: number; label?: string | null };
 type PackageCatalog = { packages: AdminPackage[]; durations: PackageDuration[] };
 
 type RegistrationAccess = { mode: "open" | "invite_only" | "closed"; message: string; inviteEmails: string[] };
+type WaitlistStats = { count: number | null; listUrl: string | null; convertedCount: number };
 
 type Automations = {
   winBackEnabled: boolean;
@@ -332,6 +333,7 @@ function CoachMarketingContent() {
   const [catalog, setCatalog] = useState<PackageCatalog>({ packages: [], durations: [] });
   const [registrationAccess, setRegistrationAccess] = useState<RegistrationAccess | null>(null);
   const [automations, setAutomations] = useState<Automations | null>(null);
+  const [waitlistStats, setWaitlistStats] = useState<WaitlistStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -346,18 +348,20 @@ function CoachMarketingContent() {
     setLoading(true);
     setError("");
     try {
-      const [offersResult, couponsResult, catalogResult, accessResult, automationsResult] = await Promise.all([
+      const [offersResult, couponsResult, catalogResult, accessResult, automationsResult, waitlistResult] = await Promise.all([
         api.get<Offer[]>("/offers"),
         api.get<Coupon[]>("/coupons"),
         api.get<PackageCatalog>("/pricing-plans/packages/manage"),
         api.get<RegistrationAccess>("/settings/registration-access"),
         api.get<Automations>("/marketing/automations"),
+        api.get<WaitlistStats>("/marketing/waitlist-stats").catch(() => null),
       ]);
       setOffers(offersResult);
       setCoupons(couponsResult);
       setCatalog(catalogResult);
       setRegistrationAccess(accessResult);
       setAutomations(automationsResult);
+      setWaitlistStats(waitlistResult);
     } catch {
       setError("Δεν ήταν δυνατή η φόρτωση των δεδομένων marketing.");
     } finally {
@@ -604,6 +608,21 @@ function CoachMarketingContent() {
                   />
                 </label>
               </CardContent>
+              {waitlistStats && (
+                <CardContent className="flex flex-wrap items-center gap-3 border-t border-border p-[22px] pt-4 text-[13px]">
+                  <span className="font-bold text-muted-foreground">
+                    Λίστα αναμονής: <b className="text-foreground">{waitlistStats.count === null ? "—" : waitlistStats.count}</b> άτομα
+                  </span>
+                  <span className="font-bold text-muted-foreground">
+                    Έγιναν πελάτες από λίστα αναμονής: <b className="text-foreground">{waitlistStats.convertedCount}</b>
+                  </span>
+                  {waitlistStats.listUrl && (
+                    <Button variant="outline" size="sm" className="ml-auto rounded-full" render={<a href={waitlistStats.listUrl} target="_blank" rel="noreferrer" />}>
+                      <ExternalLink className="h-3.5 w-3.5" /> Άνοιγμα στο Brevo
+                    </Button>
+                  )}
+                </CardContent>
+              )}
             </Card>
 
             <Card className="rounded-[20px] border-border shadow-none">

@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
+import { RegistrationClosedDialog } from "@/components/registration/registration-closed-dialog";
+import { useRegistrationAccess } from "@/hooks/use-registration-access";
 import { api } from "@/lib/api/client";
 
 // Public marketing page — no auth, no ProtectedRoute. Fetches the same
@@ -61,6 +63,8 @@ export default function PricingPlansPage() {
   const [plans, setPlans] = useState<PricingPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [waitlistOpen, setWaitlistOpen] = useState(false);
+  const { access, isClosed } = useRegistrationAccess();
 
   useEffect(() => {
     api
@@ -94,7 +98,7 @@ export default function PricingPlansPage() {
           {!loading && !error && (
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {plans.map((plan) => (
-                <PlanCard key={plan.id} plan={plan} />
+                <PlanCard key={plan.id} plan={plan} registrationClosed={isClosed} onRegistrationClosedClick={() => setWaitlistOpen(true)} />
               ))}
               {!plans.length && (
                 <p className="col-span-full text-center text-sm font-semibold text-slate-500 dark:text-slate-400">
@@ -125,6 +129,7 @@ export default function PricingPlansPage() {
           </Accordion>
         </div>
       </div>
+      <RegistrationClosedDialog open={waitlistOpen} onOpenChange={setWaitlistOpen} message={access?.message} />
     </div>
   );
 }
@@ -141,7 +146,15 @@ function TrustSignal({ icon: Icon, title, subtitle }: { icon: LucideIcon; title:
   );
 }
 
-function PlanCard({ plan }: { plan: PricingPlan }) {
+function PlanCard({
+  plan,
+  registrationClosed,
+  onRegistrationClosedClick,
+}: {
+  plan: PricingPlan;
+  registrationClosed: boolean;
+  onRegistrationClosedClick: () => void;
+}) {
   const isPopular = plan.isPopular;
   const price = Number(plan.price);
 
@@ -178,15 +191,26 @@ function PlanCard({ plan }: { plan: PricingPlan }) {
           ))}
       </ul>
 
-      <Button
-        type="button"
-        variant={isPopular ? "secondary" : "outline"}
-        className={isPopular ? "mt-auto h-11 w-full bg-white font-bold text-primary hover:bg-white/90" : "mt-auto h-11 w-full font-bold"}
-        nativeButton={false}
-        render={<Link href={`/register?plan=${plan.id}`} />}
-      >
-        {isPopular ? "Ξεκίνα Τώρα" : "Επέλεξε Πλάνο"}
-      </Button>
+      {registrationClosed ? (
+        <Button
+          type="button"
+          variant={isPopular ? "secondary" : "outline"}
+          className={isPopular ? "mt-auto h-11 w-full bg-white font-bold text-primary hover:bg-white/90" : "mt-auto h-11 w-full font-bold"}
+          onClick={onRegistrationClosedClick}
+        >
+          {isPopular ? "Ξεκίνα Τώρα" : "Επέλεξε Πλάνο"}
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant={isPopular ? "secondary" : "outline"}
+          className={isPopular ? "mt-auto h-11 w-full bg-white font-bold text-primary hover:bg-white/90" : "mt-auto h-11 w-full font-bold"}
+          nativeButton={false}
+          render={<Link href={`/register?plan=${plan.id}`} />}
+        >
+          {isPopular ? "Ξεκίνα Τώρα" : "Επέλεξε Πλάνο"}
+        </Button>
+      )}
     </Card>
   );
 }

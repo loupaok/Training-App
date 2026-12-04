@@ -32,6 +32,7 @@ function serializeOffer(row) {
     notifyClients: Boolean(row.notify_clients),
     showCountdown: Boolean(row.show_countdown),
     closeRegistrationsOnEnd: Boolean(row.close_registrations_on_end),
+    registrationsClosedAt: row.registrations_closed_at || null,
     isActive: Boolean(row.is_active),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -221,6 +222,17 @@ router.put('/:offerId', offerValidators, async (request, response) => {
         offerId,
       ],
     );
+
+    // If the edit un-ends the offer (later end date, or a raised seat cap),
+    // let it trigger an automatic registration closure again later.
+    await connection.query(`
+      UPDATE offers SET registrations_closed_at = NULL
+      WHERE id = ? AND registrations_closed_at IS NOT NULL
+        AND NOT (
+          (ends_at IS NOT NULL AND ends_at <= NOW())
+          OR (max_redemptions IS NOT NULL AND redemptions_count >= max_redemptions)
+        )
+    `, [offerId]);
 
     const [rows] = await connection.query('SELECT * FROM offers WHERE id = ?', [offerId]);
     response.json(serializeOffer(rows[0]));

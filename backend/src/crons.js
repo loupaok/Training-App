@@ -670,6 +670,38 @@ async function runReleaseExpiredOfferReservations() {
 
 scheduleWhenReady('*/5 * * * *', () => { void runReleaseExpiredOfferReservations(); }, { timezone: 'Europe/Athens' });
 
+async function runCloseRegistrationsForEndedOffers() {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    const { closeRegistrationsForEndedOffers } = await import('./lib/offer-reservations.js');
+    const closed = await closeRegistrationsForEndedOffers(connection);
+    if (closed) console.log(`[CRON] Closed registrations: ${closed} offer(s) ended with closeRegistrationsOnEnd`);
+  } catch (err) {
+    console.error('[CRON] Close registrations for ended offers failed:', err.message);
+  } finally {
+    connection?.release();
+  }
+}
+
+scheduleWhenReady('*/5 * * * *', () => { void runCloseRegistrationsForEndedOffers(); }, { timezone: 'Europe/Athens' });
+
+async function runRetryPendingBrevoContacts() {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    const { retryPendingBrevoContacts } = await import('./lib/waitlist.js');
+    const sent = await retryPendingBrevoContacts(connection);
+    if (sent) console.log(`[CRON] Sent ${sent} pending waitlist contact(s) to Brevo`);
+  } catch (err) {
+    console.error('[CRON] Retry pending Brevo contacts failed:', err.message);
+  } finally {
+    connection?.release();
+  }
+}
+
+scheduleWhenReady('*/5 * * * *', () => { void runRetryPendingBrevoContacts(); }, { timezone: 'Europe/Athens' });
+
 const cronJobs = new Map();
 const managedCronJobs = new Map([
   ['update_reminder', runUpdateReminder],

@@ -1,6 +1,6 @@
 import { isPostgres } from '../database/pool.js';
 
-async function addColumns(connection, table, columns) {
+export async function addColumns(connection, table, columns) {
   if (isPostgres) {
     for (const definition of columns) {
       await connection.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${definition}`);
@@ -83,6 +83,7 @@ export async function ensureMarketingSchema(connection) {
   } else {
     await connection.query('INSERT IGNORE INTO marketing_automation_settings (id) VALUES (1)');
   }
+  await addColumns(connection, 'marketing_automation_settings', ['waitlist_converted_count INT NOT NULL DEFAULT 0']);
 
   await addColumns(connection, 'promo_coupons', [
     "audience VARCHAR(20) NOT NULL DEFAULT 'all'",
@@ -110,5 +111,6 @@ export async function ensureMarketingSchema(connection) {
     'notify_clients BOOLEAN NOT NULL DEFAULT TRUE',
     'show_countdown BOOLEAN NOT NULL DEFAULT TRUE',
     'close_registrations_on_end BOOLEAN NOT NULL DEFAULT TRUE',
+    'registrations_closed_at TIMESTAMP NULL',
   ]);
 }

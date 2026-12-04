@@ -45,6 +45,7 @@ import { Progress } from "@/components/ui/progress";
 import { Calendar } from "@/components/ui/calendar";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { WaitlistForm } from "@/components/registration/waitlist-form";
 import { api } from "@/lib/api/client";
 import { getAuthRedirect, useAuth } from "@/lib/auth/auth-context";
 import { useBranding } from "@/contexts/BrandingContext";
@@ -816,7 +817,7 @@ function RegisterWizardContent() {
   }
 
   if (authReady && !user && registrationAccess && ["closed"].includes(registrationAccess.mode)) {
-    return <main className="grid min-h-screen place-items-center bg-[#f7f8fb] px-5 py-10"><section className="w-full max-w-xl rounded-[24px] border border-border bg-card p-7 text-center shadow-none sm:p-10"><p className="text-[11px] font-extrabold tracking-[1px] text-muted-foreground">SP TEAM COACHING</p><h1 className="mt-3 text-2xl font-extrabold tracking-[-.4px]">{registrationAccess.mode === "invite_only" ? "Εγγραφή μόνο με πρόσκληση" : "Οι εγγραφές είναι προσωρινά κλειστές"}</h1><p className="mx-auto mt-4 max-w-md text-sm leading-6 text-muted-foreground">{registrationAccess.message}</p><a href="/login" className="mt-7 inline-flex h-11 items-center justify-center rounded-full bg-foreground px-5 text-sm font-extrabold text-background">Έχω ήδη λογαριασμό</a></section></main>;
+    return <main className="grid min-h-screen place-items-center bg-[#f7f8fb] px-5 py-10"><section className="w-full max-w-xl rounded-[24px] border border-border bg-card p-7 text-center shadow-none sm:p-10"><p className="text-[11px] font-extrabold tracking-[1px] text-muted-foreground">SP TEAM COACHING</p><h1 className="mt-3 text-2xl font-extrabold tracking-[-.4px]">Οι εγγραφές είναι κλειστές</h1><p className="mx-auto mt-4 max-w-md text-sm leading-6 text-muted-foreground">{registrationAccess.message}</p><div className="mx-auto mt-7 max-w-sm text-left"><WaitlistForm /></div></section></main>;
   }
 
   if (stepIndex === steps.length) {

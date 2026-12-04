@@ -3,6 +3,7 @@ import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import { ensureMarketingSchema } from '../lib/marketing-schema.js';
+import { getWaitlistStats } from '../lib/waitlist.js';
 
 const router = express.Router();
 
@@ -67,5 +68,17 @@ router.put(
     }
   },
 );
+
+router.get('/waitlist-stats', async (_request, response) => {
+  const connection = await pool.getConnection();
+  try {
+    response.json(await getWaitlistStats(connection));
+  } catch (error) {
+    console.error('Waitlist stats load failed:', error);
+    response.status(500).json({ message: 'Δεν φορτώθηκαν τα στοιχεία λίστας αναμονής.' });
+  } finally {
+    connection.release();
+  }
+});
 
 export default router;

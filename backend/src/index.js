@@ -41,6 +41,7 @@ import receiptRoutes from './routes/receipts.js';
 import couponRoutes from './routes/coupons.js';
 import offerRoutes from './routes/offers.js';
 import marketingRoutes from './routes/marketing.js';
+import waitlistRoutes from './routes/waitlist.js';
 import { authenticateToken, isClient, isCoach } from './middleware/auth.js';
 import { ensureAuthSchema } from './routes/auth.js';
 import { ensureClientActivityLogSchema } from './lib/client-activity-log.js';
@@ -139,7 +140,7 @@ app.use('/api', apiLimiter);
 // staff-login/:access is a slug-guessing oracle (204/404 reveals whether a
 // guess matches the configured private staff URL) — rate-limit it alongside
 // the real auth endpoints.
-app.use(['/api/auth/login', '/api/auth/staff-login', '/api/register'], authenticationLimiter);
+app.use(['/api/auth/login', '/api/auth/staff-login', '/api/register', '/api/waitlist'], authenticationLimiter);
 app.use('/api', uploadLimiter);
 const bodyLimit = process.env.JSON_BODY_LIMIT || '1mb';
 // Stripe signs the exact raw request body. This route must remain before
@@ -275,6 +276,7 @@ app.use('/api/receipts', receiptRoutes);
 app.use('/api/coupons', couponRoutes);
 app.use('/api/offers', offerRoutes);
 app.use('/api/marketing', marketingRoutes);
+app.use('/api/waitlist', waitlistRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {
