@@ -65,6 +65,7 @@ interface RegistrationAccessSettings {
 interface MaintenanceSettings {
   enabled: boolean;
   message: string;
+  mode: "strict" | "clients_allowed";
 }
 
 const roleOptions = [
@@ -372,12 +373,29 @@ function AdminDashboardContent() {
           <div className="max-w-2xl">
             <p className="text-[11px] font-extrabold tracking-[1px] text-muted-foreground">ΛΕΙΤΟΥΡΓΙΑ ΣΥΝΤΗΡΗΣΗΣ</p>
             <h2 className="mt-1 text-xl font-extrabold">Συντήρηση</h2>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">Όταν είναι ενεργή, κάθε επισκέπτης βλέπει μόνο τη σελίδα coming-soon. Μόνο η ομάδα (admin, coach, moderator) μπαίνει κανονικά, αποκλειστικά από το ιδιωτικό login προσωπικού από πάνω — κανένας πελάτης δεν περνάει, χωρίς εξαιρέσεις.</p>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">Όταν είναι ενεργή, κάθε άλλος επισκέπτης βλέπει μόνο τη σελίδα coming-soon. Η ομάδα (admin, coach, moderator) μπαίνει πάντα κανονικά από το ιδιωτικό login προσωπικού από πάνω.</p>
           </div>
           <div className="flex items-center gap-3">
             <span className="text-sm font-bold">{maintenance.enabled ? "Ενεργή" : "Ανενεργή"}</span>
             <Checkbox checked={maintenance.enabled} onCheckedChange={(checked) => setMaintenance((current) => current ? { ...current, enabled: Boolean(checked) } : current)} />
           </div>
+        </div>
+        <div className="mt-5 flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+          <div className="max-w-2xl">
+            <Label>Πελάτες</Label>
+            <p className="mt-1 text-sm leading-6 text-muted-foreground">
+              {maintenance.mode === "clients_allowed"
+                ? "Όσοι πελάτες έχουν ήδη λογαριασμό μπαίνουν κανονικά από το login. Νέες εγγραφές ελέγχονται ξεχωριστά από την ΠΡΟΣΒΑΣΗ ΠΕΛΑΤΩΝ παρακάτω, όπως πάντα."
+                : "Κανένας πελάτης δεν μπαίνει, χωρίς εξαιρέσεις — ούτε για login, ούτε για εγγραφή."}
+            </p>
+          </div>
+          <Select items={[{ value: "strict", label: "Κανένας πελάτης" }, { value: "clients_allowed", label: "Πελάτες με λογαριασμό" }]} value={maintenance.mode} onValueChange={(value) => value && setMaintenance((current) => current ? { ...current, mode: value as MaintenanceSettings["mode"] } : current)}>
+            <SelectTrigger className="h-11 w-full font-extrabold lg:w-[230px]"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="strict">Κανένας πελάτης</SelectItem>
+              <SelectItem value="clients_allowed">Πελάτες με λογαριασμό</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
         <div className="mt-5 max-w-3xl">
           <Label htmlFor="maintenance-message">Μήνυμα στη σελίδα coming-soon (προαιρετικό)</Label>

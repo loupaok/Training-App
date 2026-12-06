@@ -7,7 +7,7 @@ import { sendMail } from '../lib/mailer.js';
 import { ensureSmtpSettingsSchema, getSmtpSettingsForAdmin, saveSmtpSettings } from '../lib/smtp-settings.js';
 import { getStaffLoginSettings, saveStaffLoginSettings } from '../lib/staff-login-settings.js';
 import { getRegistrationAccessSettings, saveRegistrationAccessSettings } from '../lib/registration-access-settings.js';
-import { getMaintenanceSettings, saveMaintenanceSettings } from '../lib/maintenance-settings.js';
+import { getMaintenanceSettings, saveMaintenanceSettings, MAINTENANCE_MODES } from '../lib/maintenance-settings.js';
 
 const router = express.Router();
 
@@ -331,6 +331,7 @@ router.use(authenticateToken, authorizeRole(['coach', 'admin']));
 router.put('/maintenance', authorizeRole(['admin']), [
   body('enabled').isBoolean(),
   body('message').optional().isString().isLength({ max: 1000 }),
+  body('mode').optional().isIn(MAINTENANCE_MODES),
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
