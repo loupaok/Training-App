@@ -5,6 +5,7 @@ import { pool } from '../index.js';
 import { isPostgres } from '../database/pool.js';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import { logClientActivity } from '../lib/client-activity-log.js';
+import { ensureMaintenanceSchema } from '../lib/maintenance-settings.js';
 
 const router = express.Router();
 // Roles an admin can create/reassign from the Users panel — clients are excluded because they
@@ -30,7 +31,7 @@ async function ensureRoleEnum(connection) {
 }
 
 function publicUserSelect() {
-  return 'id, email, full_name, role, specializations, permissions, is_active, status, created_at';
+  return 'id, email, full_name, role, specializations, permissions, is_active, status, created_at, maintenance_access';
 }
 
 function normalizePermissions(value) {
@@ -43,6 +44,7 @@ router.get('/users', authenticateToken, authorizeRole(['admin']), async (req, re
   try {
     const connection = await pool.getConnection();
     await ensureRoleEnum(connection);
+    await ensureMaintenanceSchema(connection);
 
     const conditions = ["role IN ('admin', 'moderator', 'coach')", 'deleted_at IS NULL'];
     const values = [];
@@ -142,7 +144,8 @@ router.put('/users/:userId', authenticateToken, authorizeRole(['admin']), [
   body('isActive').optional().isBoolean(),
   body('fullName').optional().notEmpty(),
   body('specializations').optional(),
-  body('permissions').optional().isArray()
+  body('permissions').optional().isArray(),
+  body('maintenanceAccess').optional().isBoolean()
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -153,6 +156,7 @@ router.put('/users/:userId', authenticateToken, authorizeRole(['admin']), [
 
   try {
     await ensureRoleEnum(connection);
+    await ensureMaintenanceSchema(connection);
     const updates = [];
     const values = [];
 
@@ -175,6 +179,10 @@ router.put('/users/:userId', authenticateToken, authorizeRole(['admin']), [
     if (req.body.permissions !== undefined) {
       updates.push('permissions = ?');
       values.push(JSON.stringify(normalizePermissions(req.body.permissions)));
+    }
+    if (req.body.maintenanceAccess !== undefined) {
+      updates.push('maintenance_access = ?');
+      values.push(req.body.maintenanceAccess ? 1 : 0);
     }
 
     if (updates.length === 0) {

@@ -15,6 +15,7 @@ import { passwordResetEmail } from '../lib/email-templates.js';
 import { getStaffLoginSettings, normalizeStaffLoginSlug } from '../lib/staff-login-settings.js';
 import { getRegistrationAccessSettings, isEmailAllowedToRegister } from '../lib/registration-access-settings.js';
 import { ensureProfilePhotoFolder, deleteProfilePhotoFile } from '../lib/profile-photo.js';
+import { ensureMaintenanceSchema, computeMaintenanceBypass, MAINTENANCE_BYPASS_COOKIE } from '../lib/maintenance-settings.js';
 
 const router = express.Router();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -73,6 +74,18 @@ export function setAuthCookies(res, accessToken, refreshToken, { persistent = tr
 function clearAuthCookies(res) {
   res.clearCookie('accessToken', { path: '/' });
   res.clearCookie('refreshToken', { path: '/' });
+  res.clearCookie(MAINTENANCE_BYPASS_COOKIE, { path: '/' });
+}
+
+// Lets the maintenance-mode gate in the frontend's middleware decide, from a
+// single cheap cookie read, whether this browser should see the app or the
+// coming-soon page — without it having to look anything up in the database.
+function applyMaintenanceBypassCookie(res, user) {
+  if (computeMaintenanceBypass(user)) {
+    res.cookie(MAINTENANCE_BYPASS_COOKIE, '1', cookieOptions(60 * 60 * 1000));
+  } else {
+    res.clearCookie(MAINTENANCE_BYPASS_COOKIE, { path: '/' });
+  }
 }
 
 function isNativeClient(req) {
@@ -253,9 +266,10 @@ router.get('/me', authenticateToken, async (req, res) => {
   try {
     const connection = await pool.getConnection();
     await ensureAuthSchema(connection);
+    await ensureMaintenanceSchema(connection);
 
     const [rows] = await connection.query(
-      `SELECT id, email, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions, push_enabled, font_size
+      `SELECT id, email, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions, push_enabled, font_size, maintenance_access
        FROM users
        WHERE id = ? AND is_active = 1`,
       [req.user.id]
@@ -269,6 +283,7 @@ router.get('/me', authenticateToken, async (req, res) => {
     const onboardingCompleted = await getOnboardingCompleted(connection, rows[0].id, rows[0].role);
     connection.release();
 
+    applyMaintenanceBypassCookie(res, rows[0]);
     res.json({ user: buildUserResponse(rows[0], onboardingCompleted) });
   } catch (error) {
     console.error(error);
@@ -337,6 +352,7 @@ router.post('/register', [
     connection.release();
 
     setAuthCookies(res, accessToken, refreshToken);
+    applyMaintenanceBypassCookie(res, user);
     const responseUser = buildUserResponse(user, false);
 
     res.status(201).json({
@@ -389,13 +405,14 @@ router.post('/login', [
 
   try {
     await ensureAuthSchema(connection);
+    await ensureMaintenanceSchema(connection);
     const { email, password } = req.body;
     // Native apps keep their own persistent secure storage regardless of this
     // checkbox — only the browser's cookie-based session honors "remember me".
     const remember = req.body.remember !== false;
 
     const [users] = await connection.query(
-      `SELECT id, email, password, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions
+      `SELECT id, email, password, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions, maintenance_access
        FROM users
        WHERE email = ? AND is_active = 1`,
       [email]
@@ -442,6 +459,7 @@ router.post('/login', [
     connection.release();
 
     setAuthCookies(res, accessToken, refreshToken, { persistent: remember });
+    applyMaintenanceBypassCookie(res, user);
     const responseUser = buildUserResponse(user, onboardingCompleted);
 
     res.json({
@@ -784,8 +802,9 @@ async function refreshHandler(req, res) {
 
   try {
     await ensureAuthSchema(connection);
+    await ensureMaintenanceSchema(connection);
     const [rows] = await connection.query(
-      `SELECT rt.user_id, u.email, u.role, u.status
+      `SELECT rt.user_id, u.email, u.role, u.status, u.maintenance_access
        FROM refresh_tokens rt
        JOIN users u ON u.id = rt.user_id
        WHERE rt.token = ? AND rt.expires_at > NOW() AND u.is_active = 1`,
@@ -799,9 +818,10 @@ async function refreshHandler(req, res) {
       return res.status(401).json({ message: 'Invalid or expired refresh token' });
     }
 
-    const user = { id: rows[0].user_id, email: rows[0].email, role: rows[0].role, status: rows[0].status };
+    const user = { id: rows[0].user_id, email: rows[0].email, role: rows[0].role, status: rows[0].status, maintenance_access: rows[0].maintenance_access };
     const accessToken = generateAccessToken(user);
     setAuthCookies(res, accessToken);
+    applyMaintenanceBypassCookie(res, user);
 
     res.json({
       ...tokenResponseFor(req, accessToken),

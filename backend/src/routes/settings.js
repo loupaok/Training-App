@@ -7,6 +7,7 @@ import { sendMail } from '../lib/mailer.js';
 import { ensureSmtpSettingsSchema, getSmtpSettingsForAdmin, saveSmtpSettings } from '../lib/smtp-settings.js';
 import { getStaffLoginSettings, saveStaffLoginSettings } from '../lib/staff-login-settings.js';
 import { getRegistrationAccessSettings, saveRegistrationAccessSettings } from '../lib/registration-access-settings.js';
+import { getMaintenanceSettings, saveMaintenanceSettings } from '../lib/maintenance-settings.js';
 
 const router = express.Router();
 
@@ -311,7 +312,38 @@ router.get('/registration-access', async (_req, res) => {
   }
 });
 
+// Public: the maintenance-mode gate (Next.js middleware) and the coming-soon
+// page itself need this without being logged in.
+router.get('/maintenance', async (_req, res) => {
+  const connection = await pool.getConnection();
+  try {
+    res.json(await getMaintenanceSettings(connection));
+  } catch (error) {
+    console.error('Maintenance settings load failed:', error);
+    res.status(500).json({ message: 'Could not load maintenance settings.' });
+  } finally {
+    connection.release();
+  }
+});
+
 router.use(authenticateToken, authorizeRole(['coach', 'admin']));
+
+router.put('/maintenance', authorizeRole(['admin']), [
+  body('enabled').isBoolean(),
+  body('message').optional().isString().isLength({ max: 1000 }),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  const connection = await pool.getConnection();
+  try {
+    res.json(await saveMaintenanceSettings(connection, req.body, req.user.id));
+  } catch (error) {
+    console.error('Maintenance settings save failed:', error);
+    res.status(500).json({ message: 'Could not save maintenance settings.' });
+  } finally {
+    connection.release();
+  }
+});
 
 router.put('/registration-access', authorizeRole(['admin']), [
   body('mode').isIn(['open', 'invite_only', 'closed']),

@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SP Team · Coming Soon</title>
+<meta name="description" content="Η νέα πλατφόρμα online coaching της SP Team έρχεται σύντομα.">
+<meta name="theme-color" content="#0b0b0b">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;600;800;900&display=swap" rel="stylesheet">
+<style>
+:root{--lime:#b0f90c;--ink:#0b0b0b;--mute:#8a8a8a}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--ink);color:#fff;font-family:'Commissioner',system-ui,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+.stage{position:relative;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px 20px clamp(130px,19vh,170px);isolation:isolate}
+
+/* background: grid + glow + spotlight */
+.grid{position:absolute;inset:-20%;z-index:-3;background-image:linear-gradient(rgba(255,255,255,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.04) 1px,transparent 1px);background-size:56px 56px;transform:perspective(700px) rotateX(55deg) translateY(10%);transform-origin:center 70%;animation:gridmove 6s linear infinite;mask-image:radial-gradient(ellipse at 50% 60%,#000 20%,transparent 70%);-webkit-mask-image:radial-gradient(ellipse at 50% 60%,#000 20%,transparent 70%)}
+@keyframes gridmove{to{background-position:0 56px,0 0}}
+.glow{position:absolute;z-index:-2;width:70vmax;height:70vmax;left:50%;top:50%;transform:translate(-50%,-50%);background:radial-gradient(circle,rgba(176,249,12,.16),transparent 60%);animation:breathe 5s ease-in-out infinite}
+@keyframes breathe{50%{transform:translate(-50%,-50%) scale(1.12);opacity:.7}}
+.spot{position:fixed;z-index:-1;width:420px;height:420px;border-radius:50%;pointer-events:none;background:radial-gradient(circle,rgba(176,249,12,.10),transparent 65%);transform:translate(-50%,-50%);left:50%;top:50%;transition:left .25s ease-out,top .25s ease-out}
+
+/* skewed brand stripes */
+.stripe{position:absolute;z-index:-1;top:-30%;height:160%;background:var(--lime);transform:skewX(-18deg);opacity:.9}
+.s1{width:clamp(10px,1.6vw,22px);right:12%;animation:slide1 9s ease-in-out infinite}
+.s2{width:clamp(4px,.6vw,8px);right:calc(12% + clamp(28px,3.4vw,48px));opacity:.55;animation:slide1 9s ease-in-out infinite .3s}
+.s3{width:clamp(6px,1vw,14px);left:9%;background:#fff;opacity:.08;animation:slide2 11s ease-in-out infinite}
+@keyframes slide1{0%,100%{transform:skewX(-18deg) translateY(-6%)}50%{transform:skewX(-18deg) translateY(6%)}}
+@keyframes slide2{0%,100%{transform:skewX(-18deg) translateY(5%)}50%{transform:skewX(-18deg) translateY(-5%)}}
+
+/* content */
+.wrap{width:100%;max-width:1100px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:clamp(14px,2.4vh,26px)}
+.logo{font-weight:900;font-style:italic;text-transform:uppercase;letter-spacing:-.02em;font-size:clamp(28px,4.4vw,48px);opacity:0;transform:translateY(14px);animation:in .9s cubic-bezier(.2,.8,.2,1) .15s forwards}
+.logo span{color:var(--lime)}
+.badge{display:inline-flex;align-items:center;gap:10px;height:34px;padding:0 16px;border-radius:999px;border:1px solid rgba(176,249,12,.35);background:rgba(176,249,12,.06);font-size:12px;font-weight:800;letter-spacing:2px;text-transform:uppercase;color:var(--lime);opacity:0;animation:in .8s ease .5s forwards}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--lime);box-shadow:0 0 0 0 rgba(176,249,12,.7);animation:ping 1.6s infinite}
+@keyframes ping{70%{box-shadow:0 0 0 10px rgba(176,249,12,0)}100%{box-shadow:0 0 0 0 rgba(176,249,12,0)}}
+
+h1{font-weight:900;font-style:italic;text-transform:uppercase;line-height:.86;letter-spacing:-.03em;font-size:clamp(56px,min(13vw,17vh),168px);display:flex;flex-wrap:wrap;justify-content:center;column-gap:.22em}
+h1 .w{display:inline-flex;padding:0 .18em .1em .04em}
+h1 .ch{display:inline-block;padding:0 .16em 0 .04em;margin:0 -.16em 0 -.04em;opacity:0;transform:translateY(.35em);animation:rise .9s cubic-bezier(.2,.9,.2,1) forwards}
+.outline{color:#fff;filter:url(#ol)}
+.solid{color:var(--lime)}
+h1{filter:drop-shadow(0 0 28px rgba(176,249,12,.18))}
+@keyframes rise{to{opacity:1;transform:none}}
+@keyframes in{to{opacity:1;transform:none}}
+
+.lead{max-width:560px;font-size:clamp(15px,2.1vw,18px);line-height:1.55;color:#cfcfcf;opacity:0;transform:translateY(10px);animation:in .9s ease 1.4s forwards}
+.lead b{color:#fff}
+
+/* heartbeat line */
+.ecg{width:min(760px,92vw);height:70px;opacity:0;animation:in 1s ease 1.2s forwards}
+.ecg path{fill:none;stroke:var(--lime);stroke-width:3;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1400;stroke-dashoffset:1400;animation:draw 3.2s cubic-bezier(.6,.1,.3,1) infinite;filter:drop-shadow(0 0 6px rgba(176,249,12,.6))}
+.ecg .base{stroke:rgba(255,255,255,.08);stroke-dasharray:none;stroke-dashoffset:0;animation:none;filter:none}
+@keyframes draw{0%{stroke-dashoffset:1400}60%{stroke-dashoffset:0}100%{stroke-dashoffset:-1400}}
+
+/* reps loader */
+.reps{display:flex;flex-direction:column;align-items:center;gap:10px;opacity:0;animation:in .8s ease 1.7s forwards}
+.bars{display:flex;gap:6px}
+.bars span{width:clamp(16px,3.2vw,26px);height:10px;border-radius:3px;background:#262626;transform:skewX(-18deg);animation:rep 4s steps(1) infinite}
+.meta{font-size:11px;font-weight:800;letter-spacing:2px;color:var(--mute);text-transform:uppercase}
+.meta b{color:#fff;font-variant-numeric:tabular-nums}
+@keyframes rep{0%{background:#262626}}
+
+/* marquee */
+.band{position:absolute;left:-5%;right:-5%;bottom:clamp(36px,7vh,64px);transform:rotate(-3deg);background:var(--lime);color:var(--ink);overflow:hidden;padding:12px 0;box-shadow:0 20px 50px rgba(0,0,0,.45);opacity:0;animation:in 1s ease 1.9s forwards}
+.track{display:flex;width:max-content;animation:marq 28s linear infinite}
+.track span{display:inline-flex;align-items:center;gap:22px;padding-right:22px;font-weight:900;font-style:italic;text-transform:uppercase;font-size:clamp(14px,2vw,20px);letter-spacing:.02em;white-space:nowrap}
+.track i{width:10px;height:10px;background:var(--ink);transform:skewX(-18deg);display:inline-block}
+@keyframes marq{to{transform:translateX(-50%)}}
+footer{position:absolute;bottom:10px;left:0;right:0;text-align:center;font-size:11px;color:#5a5a5a;letter-spacing:.5px}
+
+@media (max-width:600px){
+ .outline{filter:url(#ol-s)}
+ .s1{right:-14%;opacity:.85} .s2{display:none} .s3{display:none}
+ .ecg{height:54px}
+ .stage{padding-bottom:110px}
+}
+@media (max-height:620px){ .ecg{display:none} }
+@media (prefers-reduced-motion:reduce){
+ *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition:none!important}
+ .ecg path{stroke-dashoffset:0}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<filter id="ol" x="-25%" y="-30%" width="150%" height="160%"><feMorphology in="SourceAlpha" operator="dilate" radius="2" result="d"/><feComposite in="d" in2="SourceAlpha" operator="out" result="r"/><feFlood flood-color="#ffffff"/><feComposite in2="r" operator="in"/></filter>
+<filter id="ol-s" x="-25%" y="-30%" width="150%" height="160%"><feMorphology in="SourceAlpha" operator="dilate" radius="1.5" result="d"/><feComposite in="d" in2="SourceAlpha" operator="out" result="r"/><feFlood flood-color="#ffffff"/><feComposite in2="r" operator="in"/></filter>
+</defs></svg>
+<main class="stage">
+  <div class="grid"></div>
+  <div class="glow"></div>
+  <div class="spot" id="spot"></div>
+  <span class="stripe s1"></span><span class="stripe s2"></span><span class="stripe s3"></span>
+
+  <div class="wrap">
+    <p class="logo">SP <span>Team</span></p>
+    <span class="badge"><span class="dot"></span>Ετοιμάζουμε κάτι δυνατό</span>
+    <h1 aria-label="Coming soon"><span class="w outline" data-t="COMING"></span><span class="w solid" data-t="SOON"></span></h1>
+    <svg class="ecg" viewBox="0 0 760 70" preserveAspectRatio="none" aria-hidden="true">
+      <path class="base" d="M0 40 H760"/>
+      <path d="M0 40 H190 L210 40 L222 22 L236 58 L252 6 L268 66 L282 40 H380 L398 40 L410 28 L422 52 L436 40 H520 L538 40 L550 14 L566 62 L580 40 H760"/>
+    </svg>
+    <p class="lead">Η νέα πλατφόρμα <b>online coaching</b> της SP Team ανεβαίνει σύντομα. Προπόνηση, διατροφή και πρόοδος — όλα σε ένα μέρος.</p>
+    <div class="reps" aria-hidden="true">
+      <div class="bars" id="bars"></div>
+      <div class="meta">Φόρτωση · rep <b id="rep">01</b> / 10</div>
+    </div>
+  </div>
+
+  <div class="band" aria-hidden="true"><div class="track" id="track"></div></div>
+  <footer>© <span id="y">2026</span> SP Team · Consistency creates results</footer>
+</main>
+<script>
+(function(){
+  // letters
+  var d=0.45;
+  document.querySelectorAll('h1 .w').forEach(function(w){
+    w.dataset.t.split('').forEach(function(c){
+      var s=document.createElement('span');s.className='ch';s.textContent=c;
+      s.style.animationDelay=d.toFixed(2)+'s';d+=0.06;w.appendChild(s);
+    });
+    d+=0.12;
+  });
+  // marquee
+  var words=['Προπόνηση','Διατροφή','Πρόοδος','Αποτελέσματα','Consistency creates results'];
+  var html='';for(var k=0;k<2;k++){words.forEach(function(t){html+='<span>'+t+'<i></i></span>';});}
+  html+=html;document.getElementById('track').innerHTML=html;
+  // reps
+  var bars=document.getElementById('bars'),rep=document.getElementById('rep'),n=0;
+  for(var i=0;i<10;i++){var b=document.createElement('span');b.style.animation='none';bars.appendChild(b);}
+  var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function tick(){
+    n=(n%10)+1;rep.textContent=(n<10?'0':'')+n;
+    Array.prototype.forEach.call(bars.children,function(b,i){
+      b.style.background=i<n?'#b0f90c':'#262626';
+      b.style.boxShadow=i===n-1?'0 0 12px rgba(176,249,12,.7)':'none';
+    });
+  }
+  if(reduce){n=9;tick();}else{tick();setInterval(tick,420);}
+  // spotlight
+  var spot=document.getElementById('spot');
+  if(!reduce&&window.matchMedia('(pointer:fine)').matches){
+    window.addEventListener('mousemove',function(e){spot.style.left=e.clientX+'px';spot.style.top=e.clientY+'px';});
+  }
+  document.getElementById('y').textContent=new Date().getFullYear();
+})();
+</script>
+</body>
+</html>

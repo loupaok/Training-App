@@ -62,6 +62,11 @@ interface RegistrationAccessSettings {
   inviteEmails: string[];
 }
 
+interface MaintenanceSettings {
+  enabled: boolean;
+  message: string;
+}
+
 const roleOptions = [
   { value: "admin", label: "Admin", description: "Πλήρης πρόσβαση σε όλη την πλατφόρμα." },
   { value: "moderator", label: "Moderator", description: "Βλέπει πελάτες και updates. Παίρνει έξτρα πρόσβαση μόνο όταν τη χρειάζεται." },
@@ -111,6 +116,8 @@ function AdminDashboardContent() {
   const [staffLoginSaving, setStaffLoginSaving] = useState(false);
   const [registrationAccess, setRegistrationAccess] = useState<RegistrationAccessSettings | null>(null);
   const [registrationAccessSaving, setRegistrationAccessSaving] = useState(false);
+  const [maintenance, setMaintenance] = useState<MaintenanceSettings | null>(null);
+  const [maintenanceSaving, setMaintenanceSaving] = useState(false);
 
   useEffect(() => {
     fetchData();
@@ -120,12 +127,13 @@ function AdminDashboardContent() {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [usersData, statsData, staffLoginData, registrationAccessData] = await Promise.all([api.get<AdminUser[]>("/admin/users"), api.get<AdminStats>("/admin/stats"), api.get<StaffLoginSettings>("/settings/staff-login"), api.get<RegistrationAccessSettings>("/settings/registration-access")]);
+      const [usersData, statsData, staffLoginData, registrationAccessData, maintenanceData] = await Promise.all([api.get<AdminUser[]>("/admin/users"), api.get<AdminStats>("/admin/stats"), api.get<StaffLoginSettings>("/settings/staff-login"), api.get<RegistrationAccessSettings>("/settings/registration-access"), api.get<MaintenanceSettings>("/settings/maintenance")]);
       setUsers(usersData);
       setStats(statsData);
       setStaffLogin(staffLoginData);
       setStaffLoginSlug(staffLoginData.slug);
       setRegistrationAccess(registrationAccessData);
+      setMaintenance(maintenanceData);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Δεν φορτώθηκαν οι χρήστες.");
     } finally {
@@ -146,6 +154,22 @@ function AdminDashboardContent() {
       setError(err instanceof Error ? err.message : "Δεν αποθηκεύτηκαν οι ρυθμίσεις νέων εγγραφών.");
     } finally {
       setRegistrationAccessSaving(false);
+    }
+  };
+
+  const saveMaintenance = async () => {
+    if (!maintenance) return;
+    setError("");
+    setMessage("");
+    setMaintenanceSaving(true);
+    try {
+      const saved = await api.put<MaintenanceSettings>("/settings/maintenance", maintenance);
+      setMaintenance(saved);
+      setMessage(saved.enabled ? "Η λειτουργία συντήρησης είναι ενεργή." : "Η λειτουργία συντήρησης απενεργοποιήθηκε.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Δεν αποθηκεύτηκαν οι ρυθμίσεις συντήρησης.");
+    } finally {
+      setMaintenanceSaving(false);
     }
   };
 
@@ -343,6 +367,27 @@ function AdminDashboardContent() {
         {staffLogin && <p className="mt-4 text-xs text-muted-foreground">Ιδιωτική διεύθυνση: <span className="font-mono font-bold text-foreground">{staffLogin.path}</span> · Μπορείς να γράψεις δικό σου όνομα ή να επικολλήσεις πλήρες <span className="font-mono">/staff/…</span>. Δεν εμφανίζεται σε μενού ή αναζήτηση.</p>}
       </section>
 
+      {maintenance && <section className="mb-8 rounded-[20px] border border-border bg-card p-5 shadow-none sm:p-6">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+          <div className="max-w-2xl">
+            <p className="text-[11px] font-extrabold tracking-[1px] text-muted-foreground">ΛΕΙΤΟΥΡΓΙΑ ΣΥΝΤΗΡΗΣΗΣ</p>
+            <h2 className="mt-1 text-xl font-extrabold">Coming soon / Συντήρηση</h2>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">Όταν είναι ενεργή, κάθε επισκέπτης βλέπει μόνο τη σελίδα coming-soon. Εσύ και όσα άλλα admin/moderator λογαριασμοί υπάρχουν μπαίνετε πάντα κανονικά· μπορείς επίσης να επιτρέψεις συγκεκριμένους πελάτες/coaches από το προφίλ τους.</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-sm font-bold">{maintenance.enabled ? "Ενεργή" : "Ανενεργή"}</span>
+            <Checkbox checked={maintenance.enabled} onCheckedChange={(checked) => setMaintenance((current) => current ? { ...current, enabled: Boolean(checked) } : current)} />
+          </div>
+        </div>
+        <div className="mt-5 max-w-3xl">
+          <Label htmlFor="maintenance-message">Μήνυμα στη σελίδα coming-soon (προαιρετικό)</Label>
+          <Textarea id="maintenance-message" value={maintenance.message} onChange={(event) => setMaintenance((current) => current ? { ...current, message: event.target.value } : current)} className="mt-2 min-h-24 resize-y" />
+        </div>
+        <div className="mt-5">
+          <Button type="button" onClick={() => void saveMaintenance()} disabled={maintenanceSaving} className="h-11 rounded-full bg-foreground px-5 font-extrabold text-background hover:bg-foreground/90">{maintenanceSaving ? "Αποθήκευση…" : "Αποθήκευση"}</Button>
+        </div>
+      </section>}
+
       {registrationAccess && <section className="mb-8 rounded-[20px] border border-border bg-card p-5 shadow-none sm:p-6">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div className="max-w-2xl">
@@ -493,13 +538,14 @@ function AdminDashboardContent() {
               <TableHead className="px-5 py-4">Ρόλος</TableHead>
               <TableHead className="px-5 py-4">Status</TableHead>
               <TableHead className="px-5 py-4">Specializations</TableHead>
+              <TableHead className="px-5 py-4">Συντήρηση</TableHead>
               <TableHead className="px-5 py-4">Ενέργειες</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading && (
               <TableRow>
-                <TableCell colSpan={6} className="px-5 py-8 text-center font-semibold text-slate-500 dark:text-slate-400">
+                <TableCell colSpan={7} className="px-5 py-8 text-center font-semibold text-slate-500 dark:text-slate-400">
                   Φόρτωση...
                 </TableCell>
               </TableRow>
@@ -530,6 +576,13 @@ function AdminDashboardContent() {
                   </TableCell>
                   <TableCell className="px-5 py-4 text-slate-600 dark:text-slate-400">{row.specializations || "-"}</TableCell>
                   <TableCell className="px-5 py-4">
+                    {row.role === "admin" || row.role === "moderator" ? (
+                      <span className="text-xs text-slate-400">Πάντα</span>
+                    ) : (
+                      <Checkbox checked={Boolean(row.maintenance_access)} onCheckedChange={(checked) => updateUser(row, { maintenanceAccess: Boolean(checked) })} />
+                    )}
+                  </TableCell>
+                  <TableCell className="px-5 py-4">
                     <div className="flex flex-wrap gap-2">
                       <Button
                         variant="outline"
@@ -555,7 +608,7 @@ function AdminDashboardContent() {
               ))}
             {!loading && filteredUsers.length === 0 && (
               <TableRow>
-                <TableCell colSpan={6} className="px-5 py-8 text-center font-semibold text-slate-500 dark:text-slate-400">
+                <TableCell colSpan={7} className="px-5 py-8 text-center font-semibold text-slate-500 dark:text-slate-400">
                   Δεν βρέθηκαν χρήστες.
                 </TableCell>
               </TableRow>
