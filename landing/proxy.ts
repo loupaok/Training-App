@@ -1,22 +1,62 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 
+// Same backend the client app already talks to — one "Συντήρηση" switch in
+// its admin panel now gates both sites.
+const BACKEND_API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5000/api";
+
+// Keystatic's own login must always stay reachable, maintenance mode or not
+// — otherwise nobody could ever get back in to turn it off again.
+const ALWAYS_ALLOWED = [/^\/login(\/|$)/, /^\/api\/login(\/|$)/, /^\/api\/logout(\/|$)/, /^\/_next\//, /^\/maintenance(\/|$)/];
+const HAS_EXTENSION = /\.[a-zA-Z0-9]+$/;
+
+let maintenanceCache: { enabled: boolean; expiresAt: number } | null = null;
+
+async function isMaintenanceEnabled(): Promise<boolean> {
+  if (maintenanceCache && maintenanceCache.expiresAt > Date.now()) return maintenanceCache.enabled;
+  try {
+    const response = await fetch(`${BACKEND_API_BASE}/settings/maintenance`, { cache: "no-store" });
+    const enabled = response.ok && (await response.json())?.enabled === true;
+    maintenanceCache = { enabled, expiresAt: Date.now() + 5000 };
+    return enabled;
+  } catch {
+    // Fail open: a backend hiccup must never brick the whole site.
+    return false;
+  }
+}
+
 export async function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
   const secret = process.env.ADMIN_SESSION_SECRET;
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   const authenticated = secret ? await verifySessionToken(token, secret) : false;
 
-  if (authenticated) return NextResponse.next();
-
-  if (request.nextUrl.pathname.startsWith("/api/keystatic")) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  // Keystatic's own gate: unrelated to maintenance mode, protects the CMS.
+  if (pathname.startsWith("/keystatic") || pathname.startsWith("/api/keystatic")) {
+    if (authenticated) return NextResponse.next();
+    if (pathname.startsWith("/api/keystatic")) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const loginUrl = new URL("/login", request.url);
+    loginUrl.searchParams.set("from", pathname);
+    return NextResponse.redirect(loginUrl);
   }
 
-  const loginUrl = new URL("/login", request.url);
-  loginUrl.searchParams.set("from", request.nextUrl.pathname);
-  return NextResponse.redirect(loginUrl);
+  if (pathname === "/favicon.ico" || HAS_EXTENSION.test(pathname) || ALWAYS_ALLOWED.some((pattern) => pattern.test(pathname))) {
+    return NextResponse.next();
+  }
+
+  // An authenticated keystatic admin is this site's only "staff" — same role
+  // the staff portal plays for maintenance mode on the client app.
+  if (authenticated) return NextResponse.next();
+
+  if (!(await isMaintenanceEnabled())) {
+    return NextResponse.next();
+  }
+
+  return NextResponse.rewrite(new URL("/maintenance/index.html", request.url));
 }
 
 export const config = {
-  matcher: ["/keystatic/:path*", "/api/keystatic/:path*"],
+  matcher: "/:path*",
 };
