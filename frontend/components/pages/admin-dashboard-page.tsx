@@ -371,8 +371,8 @@ function AdminDashboardContent() {
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div className="max-w-2xl">
             <p className="text-[11px] font-extrabold tracking-[1px] text-muted-foreground">ΛΕΙΤΟΥΡΓΙΑ ΣΥΝΤΗΡΗΣΗΣ</p>
-            <h2 className="mt-1 text-xl font-extrabold">Coming soon / Συντήρηση</h2>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">Όταν είναι ενεργή, κάθε επισκέπτης βλέπει μόνο τη σελίδα coming-soon. Εσύ και όσα άλλα admin/moderator λογαριασμοί υπάρχουν μπαίνετε πάντα κανονικά· μπορείς επίσης να επιτρέψεις συγκεκριμένους πελάτες/coaches από το προφίλ τους.</p>
+            <h2 className="mt-1 text-xl font-extrabold">Συντήρηση</h2>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">Όταν είναι ενεργή, κάθε επισκέπτης βλέπει μόνο τη σελίδα coming-soon. Μόνο η ομάδα (admin, coach, moderator) μπαίνει κανονικά, αποκλειστικά από το ιδιωτικό login προσωπικού από πάνω — κανένας πελάτης δεν περνάει, χωρίς εξαιρέσεις.</p>
           </div>
           <div className="flex items-center gap-3">
             <span className="text-sm font-bold">{maintenance.enabled ? "Ενεργή" : "Ανενεργή"}</span>
@@ -538,14 +538,13 @@ function AdminDashboardContent() {
               <TableHead className="px-5 py-4">Ρόλος</TableHead>
               <TableHead className="px-5 py-4">Status</TableHead>
               <TableHead className="px-5 py-4">Specializations</TableHead>
-              <TableHead className="px-5 py-4">Συντήρηση</TableHead>
               <TableHead className="px-5 py-4">Ενέργειες</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading && (
               <TableRow>
-                <TableCell colSpan={7} className="px-5 py-8 text-center font-semibold text-slate-500 dark:text-slate-400">
+                <TableCell colSpan={6} className="px-5 py-8 text-center font-semibold text-slate-500 dark:text-slate-400">
                   Φόρτωση...
                 </TableCell>
               </TableRow>
@@ -576,13 +575,6 @@ function AdminDashboardContent() {
                   </TableCell>
                   <TableCell className="px-5 py-4 text-slate-600 dark:text-slate-400">{row.specializations || "-"}</TableCell>
                   <TableCell className="px-5 py-4">
-                    {row.role === "admin" || row.role === "moderator" ? (
-                      <span className="text-xs text-slate-400">Πάντα</span>
-                    ) : (
-                      <Checkbox checked={Boolean(row.maintenance_access)} onCheckedChange={(checked) => updateUser(row, { maintenanceAccess: Boolean(checked) })} />
-                    )}
-                  </TableCell>
-                  <TableCell className="px-5 py-4">
                     <div className="flex flex-wrap gap-2">
                       <Button
                         variant="outline"
@@ -608,7 +600,7 @@ function AdminDashboardContent() {
               ))}
             {!loading && filteredUsers.length === 0 && (
               <TableRow>
-                <TableCell colSpan={7} className="px-5 py-8 text-center font-semibold text-slate-500 dark:text-slate-400">
+                <TableCell colSpan={6} className="px-5 py-8 text-center font-semibold text-slate-500 dark:text-slate-400">
                   Δεν βρέθηκαν χρήστες.
                 </TableCell>
               </TableRow>

@@ -230,7 +230,6 @@ interface ClientRecord {
   weight_kg?: number | string;
   target_weight_kg?: number | string;
   is_demo?: number | boolean;
-  maintenance_access?: number | boolean;
   demo_updates_enabled?: number | boolean;
   height_cm?: number | string;
   date_of_birth?: string;
@@ -1754,7 +1753,6 @@ function OverviewTab({
   canResetPassword: boolean;
   onOpenActivity: () => void;
 }) {
-  const { user: currentUser } = useAuth();
   const [form, setForm] = useState<ClientDetailsForm>(() => toDetailsForm(client));
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
@@ -2263,14 +2261,6 @@ function OverviewTab({
         />
       )}
 
-      {currentUser?.role === "admin" && (
-        <MaintenanceAccessControl
-          clientId={clientId}
-          enabled={Boolean(client.maintenance_access)}
-          disabled={!canEdit}
-          onUpdated={onUpdated}
-        />
-      )}
 
       <OverviewDashboard client={client} clientId={clientId} trainingPlan={trainingPlan} nutritionPlan={nutritionPlan} onApprovePayment={onApprovePayment} approvingPayment={approvingPayment} onOpenActivity={onOpenActivity} />
 
@@ -2421,41 +2411,6 @@ function DemoModeControl({ clientId, enabled, hasActiveSubscription, disabled, o
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Card>
-  );
-}
-
-function MaintenanceAccessControl({ clientId, enabled, disabled, onUpdated }: { clientId: string; enabled: boolean; disabled: boolean; onUpdated: () => void }) {
-  const [isEnabled, setIsEnabled] = useState(enabled);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => setIsEnabled(enabled), [enabled]);
-
-  const updateAccess = async (nextEnabled: boolean) => {
-    setIsEnabled(nextEnabled);
-    setSaving(true);
-    try {
-      await api.put(`/clients/${clientId}/maintenance-access`, { enabled: nextEnabled });
-      onUpdated();
-    } catch {
-      setIsEnabled(!nextEnabled);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Card className="border-dashed">
-      <CardContent className="flex flex-wrap items-center gap-4 p-4">
-        <div className="min-w-0 flex-1">
-          <p className="font-semibold">Πρόσβαση σε λειτουργία συντήρησης</p>
-          <p className="mt-1 text-sm text-muted-foreground">Όταν η εφαρμογή είναι σε λειτουργία συντήρησης (coming soon), αυτός ο πελάτης θα έχει ανεξαιρέτως πρόσβαση.</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-sm font-medium">{isEnabled ? "Ενεργό" : "Ανενεργό"}</span>
-          <Switch checked={isEnabled} disabled={disabled || saving} onCheckedChange={(checked) => void updateAccess(checked === true)} />
-        </div>
-      </CardContent>
     </Card>
   );
 }

@@ -269,7 +269,7 @@ router.get('/me', authenticateToken, async (req, res) => {
     await ensureMaintenanceSchema(connection);
 
     const [rows] = await connection.query(
-      `SELECT id, email, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions, push_enabled, font_size, maintenance_access
+      `SELECT id, email, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions, push_enabled, font_size
        FROM users
        WHERE id = ? AND is_active = 1`,
       [req.user.id]
@@ -412,7 +412,7 @@ router.post('/login', [
     const remember = req.body.remember !== false;
 
     const [users] = await connection.query(
-      `SELECT id, email, password, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions, maintenance_access
+      `SELECT id, email, password, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions
        FROM users
        WHERE email = ? AND is_active = 1`,
       [email]
@@ -804,7 +804,7 @@ async function refreshHandler(req, res) {
     await ensureAuthSchema(connection);
     await ensureMaintenanceSchema(connection);
     const [rows] = await connection.query(
-      `SELECT rt.user_id, u.email, u.role, u.status, u.maintenance_access
+      `SELECT rt.user_id, u.email, u.role, u.status
        FROM refresh_tokens rt
        JOIN users u ON u.id = rt.user_id
        WHERE rt.token = ? AND rt.expires_at > NOW() AND u.is_active = 1`,
@@ -818,7 +818,7 @@ async function refreshHandler(req, res) {
       return res.status(401).json({ message: 'Invalid or expired refresh token' });
     }
 
-    const user = { id: rows[0].user_id, email: rows[0].email, role: rows[0].role, status: rows[0].status, maintenance_access: rows[0].maintenance_access };
+    const user = { id: rows[0].user_id, email: rows[0].email, role: rows[0].role, status: rows[0].status };
     const accessToken = generateAccessToken(user);
     setAuthCookies(res, accessToken);
     applyMaintenanceBypassCookie(res, user);

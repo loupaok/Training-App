@@ -18,7 +18,6 @@ import { ensureClientActivityLogSchema, logActivity, logClientActivity } from '.
 import { supplementDetail } from '../lib/plan-activity.js';
 import { ensureQuestionnaireSchema, syncUpdateDayQuestionnaireAnswer } from './questionnaire.js';
 import { awardPoints } from './points.js';
-import { ensureMaintenanceSchema } from '../lib/maintenance-settings.js';
 import { deleteProfilePhotoFile } from '../lib/profile-photo.js';
 import { ensureDiscordSchema } from './discord.js';
 import { addRole, getActiveRoleId, removeRole } from '../lib/discord.js';
@@ -4128,12 +4127,11 @@ router.get('/:id', authorizeRole(['coach', 'admin', 'moderator']), async (req, r
     await ensureClientSoftDeleteColumns(connection);
     await ensureDiscordSchema(connection);
     await ensurePackagesSchema(connection);
-    await ensureMaintenanceSchema(connection);
 
     const birthDateProjection = isPostgres ? 'c.date_of_birth::text AS date_of_birth' : "DATE_FORMAT(c.date_of_birth, '%Y-%m-%d') AS date_of_birth";
     const [rows] = await connection.query(
       `SELECT u.id, u.email, u.full_name, u.profile_photo, u.bio, u.is_active,
-              u.status AS user_status, u.created_at, u.last_seen_at, u.maintenance_access,
+              u.status AS user_status, u.created_at, u.last_seen_at,
               u.discord_id AS discord_oauth_id, u.discord_username AS discord_oauth_username,
               ${birthDateProjection}, c.gender, c.phone, c.height_cm, c.weight_kg, c.target_weight_kg, c.is_demo, c.demo_updates_enabled,
               c.progress_photo_social_consent, c.progress_photo_social_consent_at,
@@ -6006,33 +6004,6 @@ router.put('/:id/demo-mode', authorizeRole(['coach', 'admin']), [
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Could not update demo mode.' });
-  } finally {
-    connection.release();
-  }
-});
-
-// Lets an admin individually let a client through the maintenance-mode gate
-// (e.g. during an emergency "coming soon" window) without granting them any
-// other staff-only access.
-router.put('/:id/maintenance-access', authorizeRole(['admin']), [
-  body('enabled').isBoolean(),
-], async (req, res) => {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
-
-  const connection = await pool.getConnection();
-  try {
-    await ensureMaintenanceSchema(connection);
-    const enabled = req.body.enabled === true;
-    const [result] = await connection.query(
-      "UPDATE users SET maintenance_access = ? WHERE id = ? AND role = 'client'",
-      [enabled ? 1 : 0, req.params.id]
-    );
-    if (!result.affectedRows) return res.status(404).json({ message: 'Client not found.' });
-    res.json({ enabled });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Could not update maintenance access.' });
   } finally {
     connection.release();
   }

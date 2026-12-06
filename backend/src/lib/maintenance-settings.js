@@ -25,16 +25,6 @@ export async function ensureMaintenanceSchema(connection) {
       } else {
         await connection.query('INSERT IGNORE INTO maintenance_settings (id, message) VALUES (?, ?)', values);
       }
-
-      if (isPostgres) {
-        await connection.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS maintenance_access BOOLEAN NOT NULL DEFAULT FALSE');
-      } else {
-        try {
-          await connection.query('ALTER TABLE users ADD COLUMN maintenance_access TINYINT(1) NOT NULL DEFAULT 0');
-        } catch (error) {
-          if (error.code !== 'ER_DUP_FIELDNAME') throw error;
-        }
-      }
       maintenanceSchemaReady = true;
     })();
   }
@@ -66,11 +56,9 @@ export async function saveMaintenanceSettings(connection, input = {}, updatedBy 
   return getMaintenanceSettings(connection);
 }
 
-// Admins/moderators always get through; everyone else needs an explicit,
-// per-account grant (e.g. a client or coach the admin lets in during an
-// emergency maintenance window).
+// Strict, no-exceptions gate: only the team (admin/coach/moderator) — who all
+// log in through the private staff portal anyway — ever gets through while
+// maintenance mode is on. No client, however they signed up, bypasses it.
 export function computeMaintenanceBypass(user) {
-  if (!user) return false;
-  if (['admin', 'moderator'].includes(user.role)) return true;
-  return Boolean(user.maintenance_access);
+  return Boolean(user) && ['admin', 'coach', 'moderator'].includes(user.role);
 }

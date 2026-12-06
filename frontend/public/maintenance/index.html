@@ -222,6 +222,20 @@ footer{text-align:center;font-size:11px;color:#555;padding:0 20px 18px;margin-to
   show(0);
   if(!reduce)setInterval(function(){cur=(cur+1)%views.length;show(cur)},3600);
   document.getElementById('y').textContent=new Date().getFullYear();
+
+  // A staff member (admin/coach/moderator) who was already signed in before
+  // maintenance mode turned on has a valid session but no mx_bypass cookie
+  // yet — that cookie is only (re)written on login/refresh/me, and this
+  // static page is the only thing anyone can reach until then. Ping /auth/me
+  // once per visit: the backend sets or clears the cookie as part of that
+  // response regardless of who's asking, so a reload right after either lets
+  // staff straight back in or quietly leaves everyone else here, unchanged.
+  if(!sessionStorage.getItem('mxChecked')){
+    sessionStorage.setItem('mxChecked','1');
+    fetch('/api/auth/me',{credentials:'include'}).catch(function(){}).then(function(){
+      location.reload();
+    });
+  }
 })();
 </script>
 </body>
