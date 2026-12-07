@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
+import { reader } from "@/lib/keystatic/reader";
 
 // Same backend the client app already talks to — one "Συντήρηση" switch in
-// its admin panel now gates both sites.
+// its admin panel gates both sites together (business-wide maintenance).
 const BACKEND_API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5000/api";
 
 // Keystatic's own login must always stay reachable, maintenance mode or not
@@ -12,7 +13,7 @@ const HAS_EXTENSION = /\.[a-zA-Z0-9]+$/;
 
 let maintenanceCache: { enabled: boolean; expiresAt: number } | null = null;
 
-async function isMaintenanceEnabled(): Promise<boolean> {
+async function isBusinessWideMaintenanceEnabled(): Promise<boolean> {
   if (maintenanceCache && maintenanceCache.expiresAt > Date.now()) return maintenanceCache.enabled;
   try {
     const response = await fetch(`${BACKEND_API_BASE}/settings/maintenance`, { cache: "no-store" });
@@ -23,6 +24,25 @@ async function isMaintenanceEnabled(): Promise<boolean> {
     // Fail open: a backend hiccup must never brick the whole site.
     return false;
   }
+}
+
+// This site's own switch — set from its own /keystatic dashboard, a plain
+// local file under content/, with no dependency on the app's backend/DB.
+async function isLandingOnlyMaintenanceEnabled(): Promise<boolean> {
+  try {
+    const settings = await reader.singletons.maintenance.read();
+    return settings?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+async function isMaintenanceEnabled(): Promise<boolean> {
+  const [businessWide, landingOnly] = await Promise.all([
+    isBusinessWideMaintenanceEnabled(),
+    isLandingOnlyMaintenanceEnabled(),
+  ]);
+  return businessWide || landingOnly;
 }
 
 export async function proxy(request: NextRequest) {

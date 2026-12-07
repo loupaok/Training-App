@@ -22,6 +22,17 @@ export default config({
     brand: { name: "SP Team — Admin" },
   },
   singletons: {
+    maintenance: singleton({
+      label: "Coming Soon",
+      path: "content/maintenance",
+      schema: {
+        enabled: fields.checkbox({
+          label: "Ενεργό (δείχνει τη σελίδα coming-soon σε όλους)",
+          description: "Ανεξάρτητο από τη Συντήρηση της εφαρμογής — ενεργοποιείται μόνο για αυτό το site.",
+          defaultValue: false,
+        }),
+      },
+    }),
     settings: singleton({
       label: "Γενικές Ρυθμίσεις",
       path: "content/settings",
