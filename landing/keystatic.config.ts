@@ -68,7 +68,7 @@ export default config({
           { label: "Μενού footer 2", itemLabel: (props) => props.fields.label.value || "Σύνδεσμος" }
         ),
         loginLabel: fields.text({ label: "Κείμενο 'Σύνδεση'", defaultValue: "Σύνδεση" }),
-        loginHref: fields.text({ label: "Σύνδεσμος 'Σύνδεση'", defaultValue: "/login" }),
+        loginHref: fields.text({ label: "Σύνδεσμος 'Σύνδεση'", description: "Το login των πελατών βρίσκεται στην εφαρμογή, όχι εδώ.", defaultValue: "https://app.spteamcoaching.gr/login" }),
         ctaLabel: fields.text({ label: "Κείμενο κουμπιού header", defaultValue: "Ξεκίνα" }),
         ctaHref: fields.text({ label: "Σύνδεσμος κουμπιού header", defaultValue: "#pricing" }),
         phone: fields.text({ label: "Τηλέφωνο" }),

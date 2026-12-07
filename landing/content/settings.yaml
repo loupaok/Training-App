@@ -31,11 +31,11 @@ footerMembersLinks:
   - label: Τιμές
     href: '#pricing'
   - label: Σύνδεση
-    href: /login
+    href: https://app.spteamcoaching.gr/login
   - label: FAQ
     href: '#faq'
 loginLabel: Σύνδεση
-loginHref: /login
+loginHref: https://app.spteamcoaching.gr/login
 ctaLabel: Ξεκίνα
 ctaHref: '#pricing'
 phone: '69497118311'

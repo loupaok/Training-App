@@ -8,7 +8,7 @@ import { usePathname } from "next/navigation";
 // SPA shell — it never scrolls the document — so Lenis hijacking the wheel
 // event there blocks scrolling inside it entirely. Only run Lenis on the
 // public marketing pages.
-const EXCLUDED_PREFIXES = ["/keystatic", "/login"];
+const EXCLUDED_PREFIXES = ["/keystatic", "/staff"];
 
 export function SmoothScrollProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();

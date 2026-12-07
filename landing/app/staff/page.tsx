@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function LoginPage() {
+export default function StaffLoginPage() {
   return (
     <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-navy-950 px-5 py-20">
       <div className="pointer-events-none absolute inset-0">

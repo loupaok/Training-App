@@ -8,7 +8,7 @@ const BACKEND_API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localho
 
 // Keystatic's own login must always stay reachable, maintenance mode or not
 // — otherwise nobody could ever get back in to turn it off again.
-const ALWAYS_ALLOWED = [/^\/login(\/|$)/, /^\/api\/login(\/|$)/, /^\/api\/logout(\/|$)/, /^\/_next\//, /^\/maintenance(\/|$)/];
+const ALWAYS_ALLOWED = [/^\/staff(\/|$)/, /^\/api\/login(\/|$)/, /^\/api\/logout(\/|$)/, /^\/_next\//, /^\/maintenance(\/|$)/];
 const HAS_EXTENSION = /\.[a-zA-Z0-9]+$/;
 
 let maintenanceCache: { enabled: boolean; expiresAt: number } | null = null;
@@ -57,7 +57,7 @@ export async function proxy(request: NextRequest) {
     if (pathname.startsWith("/api/keystatic")) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    const loginUrl = new URL("/login", request.url);
+    const loginUrl = new URL("/staff", request.url);
     loginUrl.searchParams.set("from", pathname);
     return NextResponse.redirect(loginUrl);
   }
