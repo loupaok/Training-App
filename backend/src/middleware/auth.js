@@ -1,5 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { pool } from '../index.js';
+import { getMaintenanceSettingsCached, computeMaintenanceBypass } from '../lib/maintenance-settings.js';
+import { ensureTokenRevocationSchema } from '../lib/token-revocation.js';
 
 function readCookie(req, name) {
   const cookieHeader = req.headers.cookie || '';
@@ -38,47 +40,92 @@ export function hasPermission(user, permission) {
   return user?.role === 'admin' || Boolean(user?.permissions?.includes(permission));
 }
 
-export const isAuthenticated = async (req, res, next) => {
+// Resolves the request's access token to an active user, or null. Throws only
+// on infrastructure failure (database down), never on a bad token.
+async function resolveRequestUser(req, { touchLastSeen = false } = {}) {
   const token = getRequestToken(req);
+  if (!token) return null;
 
-  if (!token) {
+  let payload;
+  try {
+    payload = jwt.verify(token, process.env.JWT_SECRET);
+  } catch {
+    return null;
+  }
+
+  const connection = await pool.getConnection();
+  try {
+    await ensureTokenRevocationSchema(connection);
+    const [rows] = await connection.query(
+      `SELECT id, email, role, is_active, permissions,
+              COALESCE(status, CASE WHEN role IN ('admin', 'coach') THEN 'active' ELSE 'pending_payment' END) AS status,
+              (SELECT COUNT(*) FROM revoked_access_tokens WHERE jti = ?) AS token_revoked,
+              (SELECT not_before FROM user_token_cutoffs WHERE user_id = users.id) AS token_not_before
+       FROM users
+       WHERE id = ?`,
+      [payload.jti || '', payload.id]
+    );
+
+    const row = rows[0];
+    if (!row || !row.is_active) return null;
+    if (Number(row.token_revoked) > 0) return null;
+    if (row.token_not_before && Number(payload.iat || 0) < Number(row.token_not_before)) return null;
+
+    if (touchLastSeen) {
+      await connection.query('UPDATE users SET last_seen_at = CURRENT_TIMESTAMP WHERE id = ?', [payload.id]);
+    }
+
+    return {
+      id: row.id,
+      email: row.email,
+      role: row.role,
+      status: row.status,
+      permissions: parsePermissions(row.permissions),
+      tokenId: payload.jti || null,
+      tokenExpiresAt: payload.exp || null,
+    };
+  } finally {
+    connection.release();
+  }
+}
+
+// For public endpoints that answer differently for a signed-in user.
+export async function getOptionalUser(req) {
+  try {
+    return await resolveRequestUser(req);
+  } catch {
+    return null;
+  }
+}
+
+export const isAuthenticated = async (req, res, next) => {
+  if (!getRequestToken(req)) {
     if (wantsHtml(req)) return res.redirect('/login');
     return res.status(401).json({ message: 'Access token required', redirectTo: '/login' });
   }
 
+  let user;
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET);
-    const connection = await pool.getConnection();
+    user = await resolveRequestUser(req, { touchLastSeen: true });
+  } catch (error) {
+    console.error('Authentication lookup failed:', error);
+    return res.status(500).json({ message: 'Server error' });
+  }
 
-    const [rows] = await connection.query(
-      `SELECT id, email, role, is_active, permissions,
-              COALESCE(status, CASE WHEN role IN ('admin', 'coach') THEN 'active' ELSE 'pending_payment' END) AS status
-       FROM users
-       WHERE id = ?`,
-      [payload.id]
-    );
-
-    if (rows.length > 0 && rows[0].is_active) {
-      await connection.query('UPDATE users SET last_seen_at = CURRENT_TIMESTAMP WHERE id = ?', [payload.id]);
-    }
-    connection.release();
-
-    if (rows.length === 0 || !rows[0].is_active) {
-      return res.status(403).json({ message: 'Invalid or expired token', redirectTo: '/login' });
-    }
-
-    req.user = {
-      id: rows[0].id,
-      email: rows[0].email,
-      role: rows[0].role,
-      status: rows[0].status,
-      permissions: parsePermissions(rows[0].permissions),
-    };
-    next();
-  } catch {
+  if (!user) {
     if (wantsHtml(req)) return res.redirect('/login');
     return res.status(403).json({ message: 'Invalid or expired token', redirectTo: '/login' });
   }
+
+  // The frontend's coming-soon page is only a courtesy; this is the actual
+  // gate. Fails open so a settings lookup error never locks everyone out.
+  const maintenance = await getMaintenanceSettingsCached(pool).catch(() => null);
+  if (maintenance?.enabled && !computeMaintenanceBypass(user, maintenance.mode)) {
+    return res.status(503).json({ code: 'MAINTENANCE', message: maintenance.message });
+  }
+
+  req.user = user;
+  next();
 };
 
 export const isCoach = (req, res, next) => {

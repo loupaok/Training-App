@@ -1295,6 +1295,10 @@ router.delete('/questions/:id', authorizeRole(['coach', 'admin']), async (req, r
 });
 
 router.get('/can-submit/:clientId', async (req, res) => {
+  const isStaff = ['admin', 'coach', 'moderator'].includes(req.user.role);
+  if (!isStaff && String(req.params.clientId) !== String(req.user.id)) {
+    return res.status(403).json({ message: 'Forbidden' });
+  }
   try {
     const connection = await pool.getConnection();
     await ensureWeeklyUpdateSchema(connection);

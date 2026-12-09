@@ -18,6 +18,7 @@ import { logClientActivity } from '../lib/client-activity-log.js';
 import { optimizeImageBufferToFile, optimizeUploadedImages } from '../utils/image-optimization.js';
 import { registerClientIntakePhotos } from './media.js';
 import { getRegistrationAccessSettings, isEmailAllowedToRegister } from '../lib/registration-access-settings.js';
+import { getMaintenanceSettingsCached, computeMaintenanceBypass } from '../lib/maintenance-settings.js';
 
 // Registration-time intake photos/PDF. The user doesn't exist yet when the
 // upload arrives, so files are buffered in memory and only written to
@@ -241,6 +242,10 @@ async function ensureRegistrationProgressSchema(connection) {
 const router = express.Router();
 
 async function requirePublicRegistrationAccess(req, res, next) {
+  const maintenance = await getMaintenanceSettingsCached(pool).catch(() => null);
+  if (maintenance?.enabled && !computeMaintenanceBypass({ role: 'client' }, maintenance.mode)) {
+    return res.status(503).json({ code: 'MAINTENANCE', message: maintenance.message });
+  }
   const connection = await pool.getConnection();
   try {
     const settings = await getRegistrationAccessSettings(connection);
@@ -509,7 +514,7 @@ router.post('/register', upload.fields([{ name: 'photos', maxCount: 4 }, { name:
   body('lastName').notEmpty(),
   body('email').isEmail(),
   body('phone').notEmpty(),
-  body('password').isLength({ min: 6 }),
+  body('password').isLength({ min: 8 }),
   body('dateOfBirth').isISO8601().withMessage('Valid date of birth is required'),
   body('gender').optional({ nullable: true, checkFalsy: true }).isIn(['male', 'female', 'other']),
   body('heightCm').optional({ nullable: true, checkFalsy: true }).isNumeric(),

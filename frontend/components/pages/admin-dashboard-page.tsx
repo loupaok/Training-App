@@ -302,8 +302,8 @@ function AdminDashboardContent() {
     if (!resetTarget) return;
     setResetError("");
 
-    if (resetPassword.length < 6) {
-      setResetError("Ο κωδικός πρέπει να έχει τουλάχιστον 6 χαρακτήρες.");
+    if (resetPassword.length < 8) {
+      setResetError("Ο κωδικός πρέπει να έχει τουλάχιστον 8 χαρακτήρες.");
       return;
     }
     if (resetPassword !== resetConfirm) {
@@ -668,7 +668,7 @@ function AdminDashboardContent() {
                 autoComplete="new-password"
                 value={resetPassword}
                 onChange={(event) => setResetPassword(event.target.value)}
-                minLength={6}
+                minLength={8}
                 required
               />
             </FormField>
@@ -678,7 +678,7 @@ function AdminDashboardContent() {
                 autoComplete="new-password"
                 value={resetConfirm}
                 onChange={(event) => setResetConfirm(event.target.value)}
-                minLength={6}
+                minLength={8}
                 required
               />
             </FormField>

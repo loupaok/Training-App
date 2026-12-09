@@ -290,6 +290,10 @@ app.use((req, res) => {
 
 // Error handler
 app.use((err, req, res, next) => {
+  // Malformed or oversized request bodies are the caller's mistake.
+  if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large') {
+    return res.status(err.status || 400).json({ message: 'Invalid request body' });
+  }
   console.error(err.stack);
   res.status(500).json({ 
     message: 'Internal server error',

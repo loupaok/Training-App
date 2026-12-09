@@ -1,12 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 const BACKEND_ORIGIN = process.env.BACKEND_ORIGIN || "http://localhost:5000";
-const BYPASS_COOKIE = "mx_bypass";
 
 // Paths that must always stay reachable, even while maintenance mode is on:
 // - /staff/* is the private staff login portal (otherwise an admin could never
 //   log back in to turn maintenance mode off again).
 // - /_next, /api and the maintenance assets themselves are infrastructure.
+//   The backend enforces maintenance on /api itself.
 // - anything with a file extension is a static public/ asset (favicon,
 //   robots.txt, manifest, …).
 const ALWAYS_ALLOWED = [/^\/staff(\/|$)/, /^\/_next\//, /^\/api(\/|$)/, /^\/maintenance(\/|$)/];
@@ -40,14 +40,26 @@ async function getMaintenanceStatus(): Promise<MaintenanceStatus> {
   }
 }
 
+// The backend decides from the visitor's own session cookies. Asked only
+// while maintenance is on, so normal traffic pays nothing for it.
+async function isVisitorAllowed(request: NextRequest): Promise<boolean> {
+  const cookie = request.headers.get("cookie");
+  if (!cookie) return false;
+  try {
+    const response = await fetch(`${BACKEND_ORIGIN}/api/settings/maintenance/access`, {
+      cache: "no-store",
+      headers: { cookie },
+    });
+    return response.ok && (await response.json())?.allowed === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   if (pathname === "/favicon.ico" || HAS_EXTENSION.test(pathname) || ALWAYS_ALLOWED.some((pattern) => pattern.test(pathname))) {
-    return NextResponse.next();
-  }
-
-  if (request.cookies.get(BYPASS_COOKIE)?.value === "1") {
     return NextResponse.next();
   }
 
@@ -57,6 +69,10 @@ export async function proxy(request: NextRequest) {
   }
 
   if (mode === "clients_allowed" && CLIENT_LOGIN_PATHS.some((pattern) => pattern.test(pathname))) {
+    return NextResponse.next();
+  }
+
+  if (await isVisitorAllowed(request)) {
     return NextResponse.next();
   }
 

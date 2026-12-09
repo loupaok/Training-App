@@ -1,5 +1,6 @@
 import express from 'express';
 import { pool } from '../index.js';
+import { isPostgres } from '../database/pool.js';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import { logActivity } from '../lib/client-activity-log.js';
 
@@ -7,6 +8,9 @@ const router = express.Router();
 router.use(authenticateToken, authorizeRole(['coach']));
 
 export async function ensureCycleSchema(connection) {
+  // PostgreSQL is provisioned by the explicit migration; the DDL below is
+  // MySQL-only and the compatibility layer rejects it.
+  if (isPostgres) return;
   await connection.query(`
     CREATE TABLE IF NOT EXISTS cycle_protocols (
       id                INT PRIMARY KEY AUTO_INCREMENT,

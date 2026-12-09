@@ -1,6 +1,5 @@
 import { isPostgres } from '../database/pool.js';
 
-export const MAINTENANCE_BYPASS_COOKIE = 'mx_bypass';
 export const DEFAULT_MAINTENANCE_MESSAGE = 'Κάνουμε αναβαθμίσεις αυτή τη στιγμή. Θα είμαστε πίσω πολύ σύντομα.';
 
 // 'strict': only staff (admin/coach/moderator), via the private staff portal,
@@ -69,7 +68,24 @@ export async function saveMaintenanceSettings(connection, input = {}, updatedBy 
     'UPDATE maintenance_settings SET enabled = ?, message = ?, mode = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = 1',
     [enabled ? 1 : 0, message, mode, updatedBy],
   );
+  settingsCache = null;
   return getMaintenanceSettings(connection);
+}
+
+let settingsCache = null;
+
+// Every authenticated request consults this, so it must not cost a query each
+// time. A few seconds of staleness after a toggle is fine.
+export async function getMaintenanceSettingsCached(pool) {
+  if (settingsCache && settingsCache.expiresAt > Date.now()) return settingsCache.settings;
+  const connection = await pool.getConnection();
+  try {
+    const settings = await getMaintenanceSettings(connection);
+    settingsCache = { settings, expiresAt: Date.now() + 5000 };
+    return settings;
+  } finally {
+    connection.release();
+  }
 }
 
 // 'strict' mode: only the team (admin/coach/moderator) — who all log in

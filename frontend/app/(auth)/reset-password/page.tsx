@@ -39,8 +39,8 @@ export default function ResetPasswordPage() {
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setError("");
-    if (password.length < 6) {
-      setError("Ο κωδικός πρέπει να έχει τουλάχιστον 6 χαρακτήρες.");
+    if (password.length < 8) {
+      setError("Ο κωδικός πρέπει να έχει τουλάχιστον 8 χαρακτήρες.");
       return;
     }
     if (password !== confirmPassword) {
@@ -99,7 +99,7 @@ export default function ResetPasswordPage() {
                   id="password"
                   type={showPassword ? "text" : "password"}
                   autoComplete="new-password"
-                  placeholder="τουλάχιστον 6 χαρακτήρες"
+                  placeholder="τουλάχιστον 8 χαρακτήρες"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   required

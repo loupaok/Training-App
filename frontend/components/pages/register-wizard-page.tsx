@@ -598,8 +598,8 @@ function RegisterWizardContent() {
 
   const validateStep = (): string => {
     if (stepIndex === 0) {
-      if (!account.firstName || !account.lastName || !account.email || !account.phone || account.password.length < 6) {
-        return "Συμπλήρωσε όλα τα υποχρεωτικά πεδία (ο κωδικός θέλει τουλάχιστον 6 χαρακτήρες).";
+      if (!account.firstName || !account.lastName || !account.email || !account.phone || account.password.length < 8) {
+        return "Συμπλήρωσε όλα τα υποχρεωτικά πεδία (ο κωδικός θέλει τουλάχιστον 8 χαρακτήρες).";
       }
       if (!birthDateToIso(account.dateOfBirth)) return "Συμπλήρωσε έγκυρη ημερομηνία γέννησης στη μορφή dd/mm/yyyy.";
       if (!isAtLeast18(account.dateOfBirth)) return "Πρέπει να είσαι τουλάχιστον 18 χρονών για να κάνεις εγγραφή.";
@@ -642,8 +642,8 @@ function RegisterWizardContent() {
 
   const getRegistrationIssues = (): RegistrationIssue[] => {
     const issues: RegistrationIssue[] = [];
-    if (!account.firstName || !account.lastName || !account.email || !account.phone || account.password.length < 6) {
-      issues.push({ step: 0, message: "Συμπλήρωσε όλα τα υποχρεωτικά προσωπικά στοιχεία και έναν κωδικό με τουλάχιστον 6 χαρακτήρες." });
+    if (!account.firstName || !account.lastName || !account.email || !account.phone || account.password.length < 8) {
+      issues.push({ step: 0, message: "Συμπλήρωσε όλα τα υποχρεωτικά προσωπικά στοιχεία και έναν κωδικό με τουλάχιστον 8 χαρακτήρες." });
     }
     if (!birthDateToIso(account.dateOfBirth)) issues.push({ step: 0, message: "Συμπλήρωσε έγκυρη ημερομηνία γέννησης." });
     else if (!isAtLeast18(account.dateOfBirth)) issues.push({ step: 0, message: "Πρέπει να είσαι τουλάχιστον 18 χρονών για να κάνεις εγγραφή." });

@@ -15,7 +15,8 @@ import { passwordResetEmail } from '../lib/email-templates.js';
 import { getStaffLoginSettings, normalizeStaffLoginSlug } from '../lib/staff-login-settings.js';
 import { getRegistrationAccessSettings, isEmailAllowedToRegister } from '../lib/registration-access-settings.js';
 import { ensureProfilePhotoFolder, deleteProfilePhotoFile } from '../lib/profile-photo.js';
-import { getMaintenanceSettings, computeMaintenanceBypass, MAINTENANCE_BYPASS_COOKIE } from '../lib/maintenance-settings.js';
+import { getMaintenanceSettingsCached, computeMaintenanceBypass } from '../lib/maintenance-settings.js';
+import { revokeAccessToken, revokeAllUserTokens } from '../lib/token-revocation.js';
 
 const router = express.Router();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -74,18 +75,17 @@ export function setAuthCookies(res, accessToken, refreshToken, { persistent = tr
 function clearAuthCookies(res) {
   res.clearCookie('accessToken', { path: '/' });
   res.clearCookie('refreshToken', { path: '/' });
-  res.clearCookie(MAINTENANCE_BYPASS_COOKIE, { path: '/' });
 }
 
-// Lets the maintenance-mode gate in the frontend's middleware decide, from a
-// single cheap cookie read, whether this browser should see the app or the
-// coming-soon page — without it having to look anything up in the database.
-function applyMaintenanceBypassCookie(res, user, mode) {
-  if (computeMaintenanceBypass(user, mode)) {
-    res.cookie(MAINTENANCE_BYPASS_COOKIE, '1', cookieOptions(60 * 60 * 1000));
-  } else {
-    res.clearCookie(MAINTENANCE_BYPASS_COOKIE, { path: '/' });
-  }
+// Sign-in is refused for anyone the maintenance gate would turn away, so a
+// client cannot obtain a session while the app is closed to them.
+async function maintenanceBlocks(user) {
+  const maintenance = await getMaintenanceSettingsCached(pool).catch(() => null);
+  return maintenance?.enabled && !computeMaintenanceBypass(user, maintenance.mode) ? maintenance : null;
+}
+
+function sendMaintenance(res, maintenance) {
+  return res.status(503).json({ code: 'MAINTENANCE', message: maintenance.message });
 }
 
 function isNativeClient(req) {
@@ -108,7 +108,7 @@ export function generateAccessToken(user) {
   return jwt.sign(
     { id: user.id, email: user.email, role: user.role },
     process.env.JWT_SECRET,
-    { expiresIn: process.env.JWT_EXPIRATION || '7d' }
+    { expiresIn: process.env.JWT_EXPIRATION || '7d', jwtid: crypto.randomUUID() }
   );
 }
 
@@ -266,7 +266,6 @@ router.get('/me', authenticateToken, async (req, res) => {
   try {
     const connection = await pool.getConnection();
     await ensureAuthSchema(connection);
-    const maintenanceMode = (await getMaintenanceSettings(connection)).mode;
 
     const [rows] = await connection.query(
       `SELECT id, email, role, status, full_name, first_name, last_name, profile_photo, specializations, permissions, push_enabled, font_size
@@ -283,7 +282,6 @@ router.get('/me', authenticateToken, async (req, res) => {
     const onboardingCompleted = await getOnboardingCompleted(connection, rows[0].id, rows[0].role);
     connection.release();
 
-    applyMaintenanceBypassCookie(res, rows[0], maintenanceMode);
     res.json({ user: buildUserResponse(rows[0], onboardingCompleted) });
   } catch (error) {
     console.error(error);
@@ -293,6 +291,8 @@ router.get('/me', authenticateToken, async (req, res) => {
 
 router.post('/register', [
   async (req, res, next) => {
+    const maintenance = await maintenanceBlocks({ role: 'client' });
+    if (maintenance) return sendMaintenance(res, maintenance);
     const connection = await pool.getConnection();
     try {
       const settings = await getRegistrationAccessSettings(connection);
@@ -306,7 +306,7 @@ router.post('/register', [
     }
   },
   body('email').isEmail(),
-  body('password').isLength({ min: 6 }),
+  body('password').isLength({ min: 8 }),
   body('fullName').notEmpty()
 ], async (req, res) => {
   const errors = validationResult(req);
@@ -349,11 +349,9 @@ router.post('/register', [
       'INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES (?, ?, ?)',
       [user.id, refreshToken, new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)]
     );
-    const maintenanceMode = (await getMaintenanceSettings(connection)).mode;
     connection.release();
 
     setAuthCookies(res, accessToken, refreshToken);
-    applyMaintenanceBypassCookie(res, user, maintenanceMode);
     const responseUser = buildUserResponse(user, false);
 
     res.status(201).json({
@@ -406,7 +404,6 @@ router.post('/login', [
 
   try {
     await ensureAuthSchema(connection);
-    const maintenanceMode = (await getMaintenanceSettings(connection)).mode;
     const { email, password } = req.body;
     // Native apps keep their own persistent secure storage regardless of this
     // checkbox — only the browser's cookie-based session honors "remember me".
@@ -446,6 +443,12 @@ router.post('/login', [
       return res.status(401).json({ message: 'Λάθος στοιχεία σύνδεσης. Προσπάθησε ξανά.' });
     }
 
+    const maintenance = await maintenanceBlocks(user);
+    if (maintenance) {
+      connection.release();
+      return sendMaintenance(res, maintenance);
+    }
+
     const accessToken = generateAccessToken(user);
     let refreshToken = null;
     if (remember) {
@@ -460,7 +463,6 @@ router.post('/login', [
     connection.release();
 
     setAuthCookies(res, accessToken, refreshToken, { persistent: remember });
-    applyMaintenanceBypassCookie(res, user, maintenanceMode);
     const responseUser = buildUserResponse(user, onboardingCompleted);
 
     res.json({
@@ -556,7 +558,7 @@ router.get('/reset-password', async (req, res) => {
 
 router.post('/reset-password', [
   body('token').isString().isLength({ min: 20 }).withMessage('Valid token required'),
-  body('newPassword').isLength({ min: 6 }).withMessage('New password must be at least 6 characters')
+  body('newPassword').isLength({ min: 8 }).withMessage('New password must be at least 8 characters')
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -584,6 +586,7 @@ router.post('/reset-password', [
     // A password reset should log out every other existing session too.
     await connection.query('DELETE FROM refresh_tokens WHERE user_id = ?', [rows[0].user_id]);
     await connection.commit();
+    await revokeAllUserTokens(connection, rows[0].user_id);
     connection.release();
 
     res.json({ message: 'Ο κωδικός άλλαξε. Συνδέσου με τον νέο σου κωδικό.' });
@@ -756,7 +759,7 @@ router.delete('/profile-photo', authenticateToken, async (req, res) => {
 // PUT /auth/change-password — any authenticated role, requires the current password
 router.put('/change-password', authenticateToken, [
   body('currentPassword').notEmpty().withMessage('Current password required'),
-  body('newPassword').isLength({ min: 6 }).withMessage('New password must be at least 6 characters')
+  body('newPassword').isLength({ min: 8 }).withMessage('New password must be at least 8 characters')
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -782,9 +785,24 @@ router.put('/change-password', authenticateToken, [
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
     await connection.query('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, req.user.id]);
+
+    // Every other session ends here; this one continues on a fresh token pair.
+    const persistent = Boolean(readCookie(req, 'refreshToken')) || isNativeClient(req);
+    await connection.query('DELETE FROM refresh_tokens WHERE user_id = ?', [req.user.id]);
+    await revokeAllUserTokens(connection, req.user.id);
+    const accessToken = generateAccessToken(req.user);
+    let refreshToken = null;
+    if (persistent) {
+      refreshToken = generateRefreshToken();
+      await connection.query(
+        'INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES (?, ?, ?)',
+        [req.user.id, refreshToken, new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)]
+      );
+    }
     connection.release();
 
-    res.json({ message: 'Password updated successfully' });
+    setAuthCookies(res, accessToken, refreshToken, { persistent });
+    res.json({ message: 'Password updated successfully', ...tokenResponseFor(req, accessToken, refreshToken) });
   } catch (error) {
     connection.release();
     console.error(error);
@@ -803,7 +821,6 @@ async function refreshHandler(req, res) {
 
   try {
     await ensureAuthSchema(connection);
-    const maintenanceMode = (await getMaintenanceSettings(connection)).mode;
     const [rows] = await connection.query(
       `SELECT rt.user_id, u.email, u.role, u.status
        FROM refresh_tokens rt
@@ -820,9 +837,10 @@ async function refreshHandler(req, res) {
     }
 
     const user = { id: rows[0].user_id, email: rows[0].email, role: rows[0].role, status: rows[0].status };
+    const maintenance = await maintenanceBlocks(user);
+    if (maintenance) return sendMaintenance(res, maintenance);
     const accessToken = generateAccessToken(user);
     setAuthCookies(res, accessToken);
-    applyMaintenanceBypassCookie(res, user, maintenanceMode);
 
     res.json({
       ...tokenResponseFor(req, accessToken),
@@ -843,11 +861,23 @@ router.post('/refresh', refreshHandler);
 router.post('/logout', async (req, res) => {
   const refreshToken = req.body.refreshToken || readCookie(req, 'refreshToken');
 
+  const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.split(' ')[1] : null;
+  let accessPayload = null;
   try {
-    if (refreshToken) {
+    accessPayload = jwt.verify(readCookie(req, 'accessToken') || bearer || '', process.env.JWT_SECRET);
+  } catch {
+    // No valid access token to revoke.
+  }
+
+  try {
+    if (refreshToken || accessPayload?.jti) {
       const connection = await pool.getConnection();
-      await connection.query('DELETE FROM refresh_tokens WHERE token = ?', [refreshToken]);
-      connection.release();
+      try {
+        if (refreshToken) await connection.query('DELETE FROM refresh_tokens WHERE token = ?', [refreshToken]);
+        if (accessPayload?.jti) await revokeAccessToken(connection, accessPayload.jti, accessPayload.exp);
+      } finally {
+        connection.release();
+      }
     }
     clearAuthCookies(res);
     res.json({ message: 'Logged out successfully' });

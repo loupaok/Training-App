@@ -93,7 +93,7 @@ router.get('/users/trash', authenticateToken, authorizeRole(['admin']), async (r
 // Create a staff user (Admin only) — admin/moderator/coach; clients self-register
 router.post('/users', authenticateToken, authorizeRole(['admin']), [
   body('email').isEmail(),
-  body('password').isLength({ min: 6 }),
+  body('password').isLength({ min: 8 }),
   body('fullName').notEmpty(),
   body('role').isIn(TEAM_ROLES),
   body('specializations').optional(),
@@ -275,7 +275,7 @@ router.delete('/users/:userId/permanent', authenticateToken, authorizeRole(['adm
 // /auth/change-password, this does not require knowing the current password
 // (e.g. the user is locked out, or it's a new hire's first login).
 router.put('/users/:userId/reset-password', authenticateToken, authorizeRole(['admin']), [
-  body('newPassword').isLength({ min: 6 }).withMessage('New password must be at least 6 characters')
+  body('newPassword').isLength({ min: 8 }).withMessage('New password must be at least 8 characters')
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -326,7 +326,7 @@ router.put('/users/:userId/reset-password', authenticateToken, authorizeRole(['a
 // Create Coach (Admin only)
 router.post('/coaches', authenticateToken, authorizeRole(['admin']), [
   body('email').isEmail(),
-  body('password').isLength({ min: 6 }),
+  body('password').isLength({ min: 8 }),
   body('fullName').notEmpty(),
   body('specializations').optional()
 ], async (req, res) => {

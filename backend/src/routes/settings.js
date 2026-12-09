@@ -2,12 +2,12 @@ import express from 'express';
 import { body, validationResult } from 'express-validator';
 import { pool } from '../index.js';
 import { isPostgres } from '../database/pool.js';
-import { authenticateToken, authorizeRole } from '../middleware/auth.js';
+import { authenticateToken, authorizeRole, getOptionalUser } from '../middleware/auth.js';
 import { sendMail } from '../lib/mailer.js';
 import { ensureSmtpSettingsSchema, getSmtpSettingsForAdmin, saveSmtpSettings } from '../lib/smtp-settings.js';
 import { getStaffLoginSettings, saveStaffLoginSettings } from '../lib/staff-login-settings.js';
 import { getRegistrationAccessSettings, saveRegistrationAccessSettings } from '../lib/registration-access-settings.js';
-import { getMaintenanceSettings, saveMaintenanceSettings, MAINTENANCE_MODES } from '../lib/maintenance-settings.js';
+import { getMaintenanceSettings, getMaintenanceSettingsCached, computeMaintenanceBypass, saveMaintenanceSettings, MAINTENANCE_MODES } from '../lib/maintenance-settings.js';
 
 const router = express.Router();
 
@@ -300,10 +300,15 @@ router.get('/legal/:key', async (req, res) => {
   }
 });
 
-router.get('/registration-access', async (_req, res) => {
+router.get('/registration-access', async (req, res) => {
+  const viewer = await getOptionalUser(req);
+  const isStaff = ['admin', 'coach', 'moderator'].includes(viewer?.role);
   const connection = await pool.getConnection();
   try {
-    res.json(await getRegistrationAccessSettings(connection));
+    const { inviteEmails, ...publicSettings } = await getRegistrationAccessSettings(connection);
+    // The invite list is personal data and tells a stranger which address to
+    // register with, so only the team ever receives it.
+    res.json(isStaff ? { ...publicSettings, inviteEmails } : publicSettings);
   } catch (error) {
     console.error('Registration access settings load failed:', error);
     res.status(500).json({ message: 'Could not load registration access settings.' });
@@ -323,6 +328,23 @@ router.get('/maintenance', async (_req, res) => {
     res.status(500).json({ message: 'Could not load maintenance settings.' });
   } finally {
     connection.release();
+  }
+});
+
+// The frontend gate asks this with the visitor's own cookies, so the decision
+// rests on their verified session rather than on anything they can forge.
+router.get('/maintenance/access', async (req, res) => {
+  try {
+    const settings = await getMaintenanceSettingsCached(pool);
+    const viewer = settings.enabled ? await getOptionalUser(req) : null;
+    res.json({
+      enabled: settings.enabled,
+      mode: settings.mode,
+      allowed: !settings.enabled || computeMaintenanceBypass(viewer, settings.mode),
+    });
+  } catch (error) {
+    console.error('Maintenance access check failed:', error);
+    res.status(500).json({ message: 'Could not check maintenance access.' });
   }
 });
 

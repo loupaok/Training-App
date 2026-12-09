@@ -5,6 +5,7 @@ const projectRoot = fileURLToPath(new URL(".", import.meta.url));
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   devIndicators: false,
+  poweredByHeader: false,
   outputFileTracingRoot: projectRoot,
   images: {
     remotePatterns: [

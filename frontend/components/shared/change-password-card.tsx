@@ -20,8 +20,8 @@ export function ChangePasswordCard() {
     setError("");
     setMessage("");
 
-    if (newPassword.length < 6) {
-      setError("Ο νέος κωδικός πρέπει να έχει τουλάχιστον 6 χαρακτήρες.");
+    if (newPassword.length < 8) {
+      setError("Ο νέος κωδικός πρέπει να έχει τουλάχιστον 8 χαρακτήρες.");
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -82,7 +82,7 @@ export function ChangePasswordCard() {
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
               required
-              minLength={6}
+              minLength={8}
             />
           </div>
           <div className="space-y-2">
@@ -94,7 +94,7 @@ export function ChangePasswordCard() {
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
               required
-              minLength={6}
+              minLength={8}
             />
           </div>
           <Button type="submit" disabled={saving}>

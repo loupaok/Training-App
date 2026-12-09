@@ -5440,7 +5440,7 @@ router.post('/:id/assign-nutrition-template', authorizeRole(['coach', 'admin']),
 // POST /clients — create client and optionally assign to coach
 router.post('/', authorizeRole(['coach', 'admin']), [
   body('email').isEmail().withMessage('Valid email required'),
-  body('password').isLength({ min: 6 }).withMessage('Password min 6 characters'),
+  body('password').isLength({ min: 8 }).withMessage('Password min 8 characters'),
   body('fullName').notEmpty().withMessage('Full name required')
 ], async (req, res) => {
   const errors = validationResult(req);
